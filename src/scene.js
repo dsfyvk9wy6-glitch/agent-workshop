@@ -590,7 +590,12 @@ function drawWindow(c, layout, rnd) {
   c.lineWidth = 2 * u;
   c.stroke();
 
-  // Night sky inside
+  // Time-based sky
+  const hour = new Date().getHours();
+  const isNight = hour >= 20 || hour < 6;
+  const isDusk = hour >= 18 && hour < 20;
+  const isDawn = hour >= 6 && hour < 8;
+
   const ix = cx - ww / 2 + frameW;
   const iy = topY + frameW;
   const iw = ww - frameW * 2;
@@ -598,42 +603,62 @@ function drawWindow(c, layout, rnd) {
   rr(c, ix, iy, iw, ih, 3 * u);
   c.save();
   c.clip();
-  const g = c.createLinearGradient(0, iy, 0, iy + ih);
-  g.addColorStop(0, '#0a1730');
-  g.addColorStop(0.6, '#13294a');
-  g.addColorStop(1, '#1d3a5e');
+  
+  let g;
+  if (isNight) {
+    // Night sky — dark blue with stars
+    g = c.createLinearGradient(0, iy, 0, iy + ih);
+    g.addColorStop(0, '#0a1730');
+    g.addColorStop(0.6, '#13294a');
+    g.addColorStop(1, '#1d3a5e');
+  } else if (isDusk || isDawn) {
+    // Dusk/dawn — warm orange to blue
+    g = c.createLinearGradient(0, iy, 0, iy + ih);
+    g.addColorStop(0, '#1e3a5f');
+    g.addColorStop(0.5, '#f97316');
+    g.addColorStop(1, '#1d3a5e');
+  } else {
+    // Daytime — light blue sky
+    g = c.createLinearGradient(0, iy, 0, iy + ih);
+    g.addColorStop(0, '#60a5fa');
+    g.addColorStop(0.6, '#93c5fd');
+    g.addColorStop(1, '#dbeafe');
+  }
   c.fillStyle = g;
   c.fillRect(ix, iy, iw, ih);
 
-  // stars
-  for (let i = 0; i < 30; i++) {
-    const sx = ix + rnd() * iw;
-    const sy = iy + rnd() * ih * 0.7;
-    c.fillStyle = `rgba(224,242,254,${(0.25 + rnd() * 0.6).toFixed(2)})`;
+  // stars and moon only at night
+  if (isNight) {
+    // stars
+    for (let i = 0; i < 30; i++) {
+      const sx = ix + rnd() * iw;
+      const sy = iy + rnd() * ih * 0.7;
+      c.fillStyle = `rgba(224,242,254,${(0.25 + rnd() * 0.6).toFixed(2)})`;
+      c.beginPath();
+      c.arc(sx, sy, (0.5 + rnd() * 1) * Math.max(0.7, u), 0, TAU);
+      c.fill();
+    }
+    // moon
+    const mx = cx + iw * 0.24;
+    const my = iy + ih * 0.24;
+    const mr = 17 * u;
+    const mg = c.createRadialGradient(mx, my, mr * 0.4, mx, my, mr * 3);
+    mg.addColorStop(0, 'rgba(253,236,170,0.30)');
+    mg.addColorStop(1, 'rgba(253,236,170,0)');
+    c.fillStyle = mg;
     c.beginPath();
-    c.arc(sx, sy, (0.5 + rnd() * 1) * Math.max(0.7, u), 0, TAU);
+    c.arc(mx, my, mr * 3, 0, TAU);
     c.fill();
-  }
-  // moon
-  const mx = cx + iw * 0.24;
-  const my = iy + ih * 0.24;
-  const mr = 17 * u;
-  const mg = c.createRadialGradient(mx, my, mr * 0.4, mx, my, mr * 3);
-  mg.addColorStop(0, 'rgba(253,236,170,0.30)');
-  mg.addColorStop(1, 'rgba(253,236,170,0)');
-  c.fillStyle = mg;
-  c.beginPath();
-  c.arc(mx, my, mr * 3, 0, TAU);
-  c.fill();
-  c.fillStyle = '#f6e3a8';
-  c.beginPath();
-  c.arc(mx, my, mr, 0, TAU);
-  c.fill();
-  c.fillStyle = 'rgba(190,160,90,0.16)';
-  for (const [dx, dy, cr] of [[-0.3, -0.2, 0.2], [0.25, 0.3, 0.15], [0, 0.4, 0.12]]) {
+    c.fillStyle = '#f6e3a8';
     c.beginPath();
-    c.arc(mx + dx * mr, my + dy * mr, cr * mr, 0, TAU);
+    c.arc(mx, my, mr, 0, TAU);
     c.fill();
+    c.fillStyle = 'rgba(190,160,90,0.16)';
+    for (const [dx, dy, cr] of [[-0.3, -0.2, 0.2], [0.25, 0.3, 0.15], [0, 0.4, 0.12]]) {
+      c.beginPath();
+      c.arc(mx + dx * mr, my + dy * mr, cr * mr, 0, TAU);
+      c.fill();
+    }
   }
   // distant hills / skyline silhouette
   c.fillStyle = '#0c1b30';
