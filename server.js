@@ -20,7 +20,7 @@ const MAX_STORED_EVENTS = 200;
 const MAX_LOG_BYTES = 1024 * 1024;
 const OPENCODE_DB = process.env.OPENCODE_DB || path.join(process.env.HOME || '', '.local/share/opencode/opencode.db');
 const XP_PER_EVENT = 10;
-const GUILD_TITLES = ['Apprentice', 'Journeyman', 'Adept', 'Runesmith', 'Arcanist', 'Guildmaster', 'Mythbound'];
+const GUILD_TITLES = ['Apprentice', 'Journeyman', 'Adept', 'Runesmith', 'Arcanist', 'Master Teller', 'Mythbound'];
 
 // Guild progression: each tool call is a deed worth XP.
 function xpForLevel(level) {
@@ -269,6 +269,49 @@ function buildJournal() {
   };
 }
 
+function buildArchive(targetDate) {
+  const events = loadDayEvents(targetDate.getTime());
+  const toolCounts = new Map();
+  const stationCounts = new Map();
+  const sessionSet = new Set();
+  const hourCounts = new Array(24).fill(0);
+  
+  for (const ev of events) {
+    toolCounts.set(ev.tool, (toolCounts.get(ev.tool) || 0) + 1);
+    const label = STATIONS.find((s) => s.id === ev.station)?.label || ev.stationLabel || ev.station;
+    stationCounts.set(label, (stationCounts.get(label) || 0) + 1);
+    if (ev.sessionID) sessionSet.add(ev.sessionID);
+    const hour = new Date(ev.ts).getHours();
+    hourCounts[hour]++;
+  }
+  
+  const total = events.length;
+  const xpEarned = total * XP_PER_EVENT;
+  const dateKey = localDateKey(targetDate.getTime());
+  const dateLabel = targetDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  
+  return {
+    ok: true,
+    dateKey,
+    date: dateLabel,
+    total,
+    xpEarned,
+    sessions: [...sessionSet],
+    sessionCount: sessionSet.size,
+    tools: [...toolCounts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10),
+    stations: [...stationCounts.entries()]
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count),
+    hourCounts,
+    firstTs: events.length ? events[0].ts : targetDate.getTime(),
+    lastTs: events.length ? events[events.length - 1].ts : targetDate.getTime(),
+    events: events.slice(-400),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Party Vault — today's mana (tokens) and gold (API cost) from OpenCode's DB
 // ---------------------------------------------------------------------------
@@ -464,6 +507,17 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/api/journal') {
     sendJson(res, 200, buildJournal());
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/archive') {
+    const dateParam = url.searchParams.get('date');
+    const targetDate = dateParam ? new Date(dateParam) : new Date();
+    if (isNaN(targetDate.getTime())) {
+      sendJson(res, 400, { ok: false, error: 'invalid date' });
+      return;
+    }
+    sendJson(res, 200, buildArchive(targetDate));
     return;
   }
 

@@ -3,22 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>The Workshop — Guild Hall</title>
+  <title>The Workshop — Fireside Chronicle</title>
   <style>
     :root {
-      --bg: #07080f;
-      --panel-top: #17121c;
-      --panel-mid: #100d15;
-      --panel-bottom: #0a080e;
-      --line: rgba(226, 180, 92, 0.16);
-      --line-soft: rgba(255, 255, 255, 0.065);
-      --cream: #f3e4c5;
-      --parchment: #e8d5ad;
-      --muted: rgba(221, 204, 172, 0.55);
-      --accent: #e4b45c;
-      --accent-bright: #fbd98a;
+      --bg: #1a1a1a;
+      --panel: rgba(42, 42, 42, 0.85);
+      --cream: #e8e8e8;
+      --parchment: #d4d4d4;
+      --muted: rgba(160, 160, 160, 0.65);
+      --accent: #f4d03f;
+      --accent-bright: #fbda6a;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --serif: Palatino, "Palatino Linotype", "Book Antiqua", Georgia, "Times New Roman", serif;
+      --serif: 'Palatino', Palatino Linotype, 'Book Antiqua', Georgia, serif;
     }
 
     * { box-sizing: border-box; }
@@ -53,7 +49,7 @@
       min-width: 0;
       min-height: 0;
       overflow: hidden;
-      background: #0a0d18;
+      background: #120c07;
     }
 
     #room {
@@ -477,6 +473,47 @@
     }
 
     .log-empty.hidden { display: none; }
+
+/* Legibility: canvas tooltip overlay */
+.canvas-tip {
+  position: absolute;
+  z-index: 6;
+  max-width: 240px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(24, 18, 14, 0.94), rgba(10, 8, 12, 0.92));
+  border: 1px solid rgba(226, 180, 92, 0.35);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 226, 160, 0.08);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.canvas-tip.hidden { display: none; }
+.canvas-tip .tip-who {
+  font-weight: 700;
+  color: #fbe7b5;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+.canvas-tip .tip-what {
+  color: rgba(243, 228, 197, 0.85);
+  margin-top: 2px;
+}
+.canvas-tip .tip-what code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: #fbd98a;
+}
+.canvas-tip .tip-hint {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: rgba(221, 204, 172, 0.55);
+  text-transform: uppercase;
+}
     .log-empty-icon { font-size: 28px; margin-bottom: 4px; opacity: 0.9; }
     .log-empty p { margin: 0; font-size: 13.5px; color: rgba(243, 228, 197, 0.82); font-weight: 700; }
     .log-empty span { font-size: 11.5px; line-height: 1.5; max-width: 230px; font-style: italic; }
@@ -583,10 +620,134 @@
       color: rgba(243, 228, 197, 0.88);
     }
 
+    .modal-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .modal-actions .icon-btn {
+      width: 32px;
+      height: 32px;
+      font-size: 18px;
+    }
+
+    .modal-actions .icon-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
     .journal-summary { margin: 0 0 10px; }
     .journal-line { margin: 0 0 6px; color: rgba(226, 213, 190, 0.78); font-size: 12.5px; }
     .journal-line b { color: #fbd98a; font-weight: 700; }
     .journal-loading { margin: 8px 0; color: var(--muted); font-style: italic; }
+
+    /* --- Archive stats visualization --- */
+    .archive-stats {
+      margin: 16px 0;
+      padding: 14px;
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid rgba(226, 180, 92, 0.18);
+      border-radius: 10px;
+    }
+
+    .stats-section {
+      margin-bottom: 14px;
+    }
+
+    .stats-section:last-child {
+      margin-bottom: 0;
+    }
+
+    .stats-section h4 {
+      margin: 0 0 8px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: rgba(243, 228, 197, 0.85);
+      text-transform: uppercase;
+    }
+
+    .stats-bars {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .stat-bar {
+      display: grid;
+      grid-template-columns: 120px 1fr 40px;
+      gap: 8px;
+      align-items: center;
+      font-size: 11px;
+    }
+
+    .bar-label {
+      color: rgba(226, 213, 190, 0.75);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .bar-track {
+      height: 14px;
+      background: rgba(0, 0, 0, 0.35);
+      border-radius: 3px;
+      overflow: hidden;
+      border: 1px solid rgba(226, 180, 92, 0.12);
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #9a6a1f 0%, #e4b45c 55%, #fde2a0 100%);
+      box-shadow: 0 0 8px rgba(251, 217, 138, 0.4);
+      transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .bar-fill.station {
+      background: linear-gradient(90deg, #1e5f8e 0%, #3b82f6 55%, #93c5fd 100%);
+      box-shadow: 0 0 8px rgba(59, 130, 246, 0.4);
+    }
+
+    .bar-count {
+      color: rgba(251, 217, 138, 0.85);
+      font-family: var(--mono);
+      font-size: 10px;
+      text-align: right;
+    }
+
+    .hour-chart {
+      display: flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 60px;
+      padding: 4px 0;
+    }
+
+    .hour-bar {
+      flex: 1;
+      min-height: 2px;
+      background: linear-gradient(180deg, #fde2a0 0%, #e4b45c 100%);
+      border-radius: 2px 2px 0 0;
+      box-shadow: 0 0 6px rgba(251, 217, 138, 0.3);
+      transition: height 0.3s ease;
+    }
+
+    .hour-bar:hover {
+      background: linear-gradient(180deg, #fff5d8 0%, #fbd98a 100%);
+      box-shadow: 0 0 10px rgba(251, 217, 138, 0.6);
+    }
+
+    .hour-labels {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 4px;
+      font-family: var(--mono);
+      font-size: 9px;
+      color: rgba(226, 213, 190, 0.5);
+    }
 
     .journal-timeline {
       margin-top: 14px;
@@ -630,66 +791,68 @@
 <body>
   <div id="app">
     <main id="room-wrap">
-      <canvas id="room" aria-label="The Workshop — animated guild hall where agents work at stations"></canvas>
+      <canvas id="room" aria-label="The Workshop — animated fireside workshop where tellers work at stations"></canvas>
       <div id="hud">
-        <div class="brand-chip"><span class="brand-dot"></span><span>⚔ The Workshop · Guild Hall</span></div>
-        <button id="show-log" title="Show quest log (L)">📜 Quest Log</button>
+        <div class="brand-chip"><span class="brand-dot"></span><span>🕯 The Workshop · Fireside</span></div>
+        <button id="show-log" title="Show chronicle (L)">📖 Chronicle</button>
       </div>
-      <div id="idle-note">The hall is quiet — awaiting the first deed…</div>
+      <div id="idle-note">The hearth is quiet — awaiting the first chapter…</div>
     </main>
 
-    <aside id="log-panel" aria-label="Quest log">
+    <aside id="log-panel" aria-label="Chronicle">
       <header id="log-header">
         <div class="title-row">
           <div>
-            <div class="eyebrow">Guild Hall · Live Floor</div>
+            <div class="eyebrow">Fireside · Live Chronicle</div>
             <h1>The Workshop</h1>
-            <div class="subtitle">Where agents take up the call</div>
+            <div class="subtitle">Where the work becomes the tale</div>
           </div>
-          <button id="hide-log" class="icon-btn" title="Hide quest log (L)" aria-label="Hide quest log">›</button>
+          <button id="hide-log" class="icon-btn" title="Hide chronicle (L)" aria-label="Hide chronicle">›</button>
         </div>
         <div class="status-row">
           <span id="ws-status" class="status-pill connecting"><i></i><span id="ws-status-text">connecting…</span></span>
-          <span id="stats" class="stats">0 party members · 0 deeds</span>
+          <span id="stats" class="stats">0 tellers · 0 chapters</span>
         </div>
 
-        <section id="guild-card" aria-label="Guild rank">
+        <section id="guild-card" aria-label="Teller's path">
           <div class="guild-rank-row">
-            <span class="guild-rank-label">⚔ Guild Rank</span>
+            <span class="guild-rank-label">🪶 Teller's Path</span>
             <span id="guild-title" class="guild-title">Apprentice</span>
           </div>
           <div class="guild-level-line">
             <span id="guild-level" class="guild-level">Lv. 1</span>
-            <span id="guild-xp" class="guild-xp">0 / 150 XP</span>
+            <span id="guild-xp" class="guild-xp">0 / 150 lore</span>
           </div>
-          <div class="xp-bar" title="Every deed earns the guild 10 XP">
+          <div class="xp-bar" title="Every chapter adds 10 lore to the tale">
             <div id="guild-xp-fill"></div>
           </div>
           <div class="vault-row">
-            <span id="vault-mana" class="vault-chip mana" title="Tokens spent in sessions active today">✦ 0 mana</span>
+            <span id="vault-mana" class="vault-chip mana" title="Tokens spent in sessions active today">✦ 0 ink</span>
             <span id="vault-gold" class="vault-chip gold" title="API cost of sessions active today">◈ 0 gold</span>
           </div>
         </section>
       </header>
 
       <div class="log-heading">
-        <span>📜 Quest Log</span>
-        <span class="log-hint">every deed +10 XP</span>
+        <span>📖 The Chronicle</span>
+        <span class="log-hint">every chapter +10 lore</span>
       </div>
 
       <div class="log-scroll" id="log-scroll">
+        <!-- Legibility: tooltip overlay for canvas elements -->
+        <div id="canvas-tip" class="canvas-tip hidden" aria-hidden="true"></div>
         <div id="log-list" class="log-list"></div>
         <div id="log-empty" class="log-empty">
-          <div class="log-empty-icon">🛡️</div>
-          <p>No deeds recorded yet.</p>
-          <span>Each tool call appears here as a deed, adding +10 XP to the guild.</span>
+          <div class="log-empty-icon">🕯️</div>
+          <p>No chapters yet.</p>
+          <span>Each tool call becomes a chapter in today's tale, adding +10 lore.</span>
         </div>
       </div>
 
       <footer id="log-footer">
         <div class="footer-actions">
-          <button id="journal-btn" class="footer-btn" title="Today's guild chronicle">📜 Chronicle</button>
-          <button id="ambience-btn" class="footer-btn" title="Generated tavern ambience">♪ Tavern Ambience off</button>
+          <button id="journal-btn" class="footer-btn" title="Today's chronicle">📖 Today's Tale</button>
+          <button id="ambience-btn" class="footer-btn" title="Generated hearth ambience">♪ Hearth Ambience off</button>
         </div>
       </footer>
     </aside>
@@ -699,11 +862,16 @@
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <div class="eyebrow">Guild Chronicle</div>
-          <h2 id="journal-title">Today at the Guild</h2>
+          <div class="eyebrow">The Chronicle</div>
+          <h2 id="journal-title">Today's Chronicle</h2>
           <div id="journal-date" class="modal-date"></div>
         </div>
-        <button id="journal-close" class="icon-btn" aria-label="Close chronicle">✕</button>
+        <div class="modal-actions">
+          <button id="archive-prev" class="icon-btn" title="Previous day" aria-label="Previous day">‹</button>
+          <button id="archive-next" class="icon-btn" title="Next day" aria-label="Next day">›</button>
+          <button id="archive-today" class="icon-btn" title="Today" aria-label="Jump to today">⌂</button>
+          <button id="journal-close" class="icon-btn" aria-label="Close chronicle">✕</button>
+        </div>
       </div>
       <div id="journal-body" class="modal-body"></div>
     </div>

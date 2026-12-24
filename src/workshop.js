@@ -9,6 +9,9 @@ import {
 import { WorkshopCat } from './cat.js';
 import { Ambience } from './ambience.js';
 
+// Access STATIONS from the browser window (exported by server.js)
+const STATIONS = (typeof window !== 'undefined' ? window : {}).STATIONS || [];
+
 const canvas = document.getElementById('room');
 const ctx = canvas.getContext('2d');
 const appEl = document.getElementById('app');
@@ -43,6 +46,105 @@ let reconnectTimer = null;
 const cat = new WorkshopCat();
 const ambience = new Ambience();
 
+// --- Legibility: helper for summoning an agent from a log row event ---
+function summonAgent(ev) {
+  if (!layout) return;
+  const sessionID = ev.sessionID || 'local';
+  let agent = agents.get(sessionID);
+  if (!agent) {
+    // routeAgent is defined in agents.js — it creates and routes from lounge to station
+    routeAgent({ ...ev, ts: Date.now() }, agents, layout, stationActive, sparks);
+    agent = agents.get(sessionID);
+  }
+  if (agent) {
+    // Highlight the agent briefly
+    agent.highlightUntil = performance.now() + 4200;
+    // Show bubble UI if not already working
+    if (!agent.bubbleUntil || agent.bubbleUntil < performance.now()) {
+      agent.bubbleUntil = performance.now() + 2400;
+      agent.bubbleText = ev.tool || 'a chapter';
+    }
+    // Set tool in case it's different
+    agent.tool = ev.tool;
+  }
+}
+
+// --- Collapsing consecutive identical tool events (legacy craft-floor design) ---
+const COLLAPSE_WINDOW_MS = 240000; // 4 minutes
+
+function collapseInto(row, ev) {
+  if (!row._events) row._events = [row._ev];
+  row._events.push(ev);
+  row._ev = ev; // latest event
+  const count = row._events.length;
+  const toolEl = row.querySelector('.tool');
+  const tEl = row.querySelector('.t');
+  const xpEl = row.querySelector('.xp');
+  if (toolEl) toolEl.textContent = ev.tool;
+  if (tEl) tEl.textContent = formatClock(ev.ts);
+  if (xpEl) xpEl.textContent = `+${count * 10} lore`;
+  // Add count badge
+  let badge = row.querySelector('.count');
+  if (!badge) {
+    badge = document.createElement('i');
+    badge.className = 'count';
+    (toolEl || row).appendChild(badge);
+  }
+  badge.textContent = ` ×${count}`;
+  row.title = `${count} chapters in a row · ${ev.tool} · session ${ev.sessionID || 'local'} · +${count * 10} lore — click to find the teller`;
+  row.classList.add('collapsed');
+  // Remove open details if any
+  const detail = row.nextElementSibling;
+  if (detail && detail.classList.contains('log-detail')) detail.remove();
+  // Row bump animation
+  row.classList.remove('rowBump');
+  requestAnimationFrame(() => row.classList.add('rowBump'));
+  // Toggle summary: show last N events in a details panel
+  renderDetail(row);
+}
+
+function renderDetail(row) {
+  const list = row._events || [];
+  let detail = row.nextElementSibling;
+  if (!detail || !detail.classList.contains('log-detail')) {
+    detail = document.createElement('div');
+    detail.className = 'log-detail';
+    row.after(detail);
+  }
+  const shown = list.slice(-12);
+  const earlier = list.length - shown.length;
+  detail.innerHTML =
+    (earlier > 0 ? `<span class="jd-more">+${earlier} earlier</span>` : '') +
+    shown.map((e) => `<span class="jd-time">${formatClock(e.ts)}</span>`).join('');
+}
+
+// --- Capture log row clicks for agent summoning and detail toggling ---
+function setupLogRowInteractivity() {
+  logListEl.addEventListener('click', (e) => {
+    const detailEl = e.target.closest('.log-detail');
+    const row = e.target.closest('.log-row');
+    if (!row || !row._ev) return;
+    // Summmon/highlight the agent
+    summonAgent(row._ev);
+    // Toggle details if collapsed
+    if (row._events && row._events.length > 1) {
+      const existing = row.nextElementSibling;
+      if (existing && existing.classList.contains('log-detail')) {
+        existing.remove();
+      } else {
+        renderDetail(row);
+      }
+    }
+  });
+}
+
+// --- Update guild card header hint (new find-your-adventurer prompt) ---
+function updateLogHint() {
+  const hint = document.querySelector('.log-hint');
+  if (!hint) return;
+  hint.textContent = 'click a chapter · +10 lore each';
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -73,7 +175,7 @@ function compactNumber(n) {
 }
 
 function formatMana(tokens) {
-  return `${compactNumber(tokens)} mana`;
+  return `${compactNumber(tokens)} ink`;
 }
 
 function formatGold(cost) {
@@ -95,10 +197,10 @@ function updateGuild(guild) {
   const pct = clamp((into / need) * 100, 0, 100);
   if (guildTitleEl) guildTitleEl.textContent = guild.title || 'Apprentice';
   if (guildLevelEl) guildLevelEl.textContent = `Lv. ${level}`;
-  if (guildXpEl) guildXpEl.textContent = `${fullFmt.format(into)} / ${fullFmt.format(need)} XP`;
+  if (guildXpEl) guildXpEl.textContent = `${fullFmt.format(into)} / ${fullFmt.format(need)} lore`;
   if (guildXpFillEl) guildXpFillEl.style.width = `${pct}%`;
   if (guildCardEl) {
-    guildCardEl.title = `Every deed grants +10 XP · ${fullFmt.format(into)} / ${fullFmt.format(need)} XP toward level ${level + 1}`;
+    guildCardEl.title = `Every chapter adds +10 lore · ${fullFmt.format(into)} / ${fullFmt.format(need)} lore toward the next rank`;
     if (lastGuildLevel !== null && level > lastGuildLevel) {
       guildCardEl.classList.remove('level-up');
       void guildCardEl.offsetWidth;
@@ -121,7 +223,7 @@ async function loadVault() {
     const parts = data.tokens || {};
     if (vaultManaEl) {
       vaultManaEl.textContent = `✦ ${formatMana(tokens)}`;
-      vaultManaEl.title = `${fullFmt.format(tokens)} mana across ${data.sessions || 0} session${data.sessions === 1 ? '' : 's'} active today` +
+      vaultManaEl.title = `${fullFmt.format(tokens)} ink across ${data.sessions || 0} session${data.sessions === 1 ? '' : 's'} active today` +
         ` (input ${compactNumber(parts.input)}, output ${compactNumber(parts.output)}, reasoning ${compactNumber(parts.reasoning)} · cache read ${compactNumber(parts.cacheRead)})`;
     }
     if (vaultGoldEl) {
@@ -345,6 +447,21 @@ function frame(ts) {
 // ---------------------------------------------------------------------------
 
 function addLogRow(ev, quiet = false) {
+  const first = logListEl.firstElementChild;
+  // COLLAPSE: consecutive identical tool events from the same session within 4 minutes
+  const now = Date.now();
+  const isSameSession = (r, e) => {
+    const sid = r._ev?.sessionID || 'local';
+    return (sid === (e.sessionID || 'local')) && (r._ev?.tool === e.tool);
+  };
+  const isWithinWindow = (r, e) => now - (r._firstTs || r._ev?.ts) <= COLLAPSE_WINDOW_MS;
+
+  if (!quiet && first && first.classList.contains('log-row') && isSameSession(first, ev) && isWithinWindow(first, ev)) {
+    collapseInto(first, ev);
+    logEmptyEl.classList.add('hidden');
+    return;
+  }
+
   const row = document.createElement('div');
   row.className = `log-row${quiet ? ' quiet' : ''}`;
   const color = esc(ev.stationColor || STATION_META[ev.station]?.color || '#94a3b8');
@@ -353,18 +470,28 @@ function addLogRow(ev, quiet = false) {
     `<span class="dot" style="background:${color};color:${color}"></span>` +
     `<span class="sess">${esc(shortSession(ev.sessionID))}</span>` +
     `<span class="tool">${esc(ev.tool)}</span>` +
-    `<span class="xp">+10 XP</span>`;
-  row.title = `${ev.tool} · ${ev.stationLabel || STATION_META[ev.station]?.label || ev.station || ''} · session ${ev.sessionID || 'local'} · +10 guild XP`;
+    `<span class="xp">+10 lore</span>`;
+  row.title = `${ev.tool} · ${ev.stationLabel || STATION_META[ev.station]?.label || ev.station || ''} · session ${ev.sessionID || 'local'} · +10 lore — click to find the teller`;
+  row._ev = ev;
+  row._firstTs = ev.ts;
+  row.dataset.session = ev.sessionID || 'local';
+  row.dataset.tool = ev.tool;
+  row.dataset.station = ev.station || '';
   logListEl.prepend(row);
   while (logListEl.children.length > 200) logListEl.lastElementChild.remove();
   logEmptyEl.classList.add('hidden');
   if (!quiet) logScrollEl.scrollTop = 0;
+
+  // Show detail for collapsed rows
+  if (row._events && row._events.length > 1) {
+    requestAnimationFrame(() => renderDetail(row));
+  }
 }
 
 function updateStats() {
   const a = agents.size;
   const e = events.length;
-  statsEl.textContent = `${a} party member${a === 1 ? '' : 's'} · ${e} deed${e === 1 ? '' : 's'}`;
+  statsEl.textContent = `${a} teller${a === 1 ? '' : 's'} · ${e} chapter${e === 1 ? '' : 's'}`;
   const idleNote = document.getElementById('idle-note');
   if (idleNote) idleNote.classList.toggle('hidden', a > 0);
 }
@@ -476,7 +603,7 @@ function connect() {
 function updateAmbienceButton() {
   const btn = document.getElementById('ambience-btn');
   if (!btn) return;
-  btn.textContent = ambience.on ? '♪ Tavern Ambience on' : '♪ Tavern Ambience off';
+  btn.textContent = ambience.on ? '♪ Hearth Ambience on' : '♪ Hearth Ambience off';
   btn.classList.toggle('active', ambience.on);
 }
 
@@ -485,45 +612,127 @@ function closeJournal() {
   if (modal) modal.classList.add('hidden');
 }
 
+let archiveDate = new Date();
+
 function renderJournal(data, body, sub) {
   const total = Number(data.total) || 0;
   if (sub) sub.textContent = data.date || '';
+  
+  // Update navigation buttons state
+  const prevBtn = document.getElementById('archive-prev');
+  const nextBtn = document.getElementById('archive-next');
+  const todayBtn = document.getElementById('archive-today');
+  const isToday = new Date(data.dateKey).toDateString() === new Date().toDateString();
+  
+  if (prevBtn) prevBtn.disabled = false;
+  if (nextBtn) nextBtn.disabled = isToday;
+  if (todayBtn) todayBtn.disabled = isToday;
+  
   if (!total) {
-    body.innerHTML = '<p class="journal-loading">No deeds recorded today. Return to the hall — the chronicle fills as agents work.</p>';
+    body.innerHTML = '<p class="journal-loading">No chapters recorded for this day. The chronicle is silent.</p>';
     return;
   }
+  
   const sessions = Array.isArray(data.sessions) ? data.sessions : [];
   const tools = (data.tools || []).slice(0, 5).map((t) => `${esc(t.name)} ×${t.count}`).join(', ');
   const stations = (data.stations || []).map((s) => `${esc(s.label)} (${s.count})`).join(' · ');
-  const summary = `The guild recorded <b>${total}</b> deed${total === 1 ? '' : 's'} (+${total * 10} XP) across <b>${sessions.length}</b> adventurer${sessions.length === 1 ? '' : 's'}, between ${esc(formatClock(data.firstTs))} and ${esc(formatClock(data.lastTs))}.`;
+  const xpEarned = data.xpEarned || total * 10;
+  const summary = `The chronicle records <b>${total}</b> chapter${total === 1 ? '' : 's'} (+${xpEarned} lore) told by <b>${sessions.length}</b> teller${sessions.length === 1 ? '' : 's'}, between ${esc(formatClock(data.firstTs))} and ${esc(formatClock(data.lastTs))}.`;
+  
+  // Stats section
+  const statsHtml = renderArchiveStats(data);
+  
   const rows = (data.events || []).slice().reverse().map((ev) =>
     `<div class="journal-row"><span class="jt">${esc(formatClock(ev.ts))}</span>` +
     `<span class="jdot" style="background:${esc(ev.stationColor || '#94a3b8')}"></span>` +
     `<span class="js">${esc(shortSession(ev.sessionID))}</span>` +
     `<span class="jn">${esc(ev.tool)}</span>` +
-    `<span class="jxp">+10 XP</span></div>`).join('');
+    `<span class="jxp">+10 lore</span></div>`).join('');
+  
   body.innerHTML =
     `<p class="journal-summary">${summary}</p>` +
+    statsHtml +
     `<p class="journal-line"><b>Most-used tools:</b> ${tools || '—'}</p>` +
     `<p class="journal-line"><b>Stations visited:</b> ${stations || '—'}</p>` +
     `<div class="journal-timeline">${rows}</div>`;
 }
 
-async function openJournal() {
+function renderArchiveStats(data) {
+  const tools = data.tools || [];
+  const stations = data.stations || [];
+  const hourCounts = data.hourCounts || [];
+  
+  if (!tools.length && !stations.length) return '';
+  
+  let html = '<div class="archive-stats">';
+  
+  // Tools bar chart
+  if (tools.length > 0) {
+    const maxToolCount = Math.max(...tools.map(t => t.count));
+    html += '<div class="stats-section"><h4>Top Tools</h4><div class="stats-bars">';
+    for (const tool of tools.slice(0, 6)) {
+      const pct = (tool.count / maxToolCount) * 100;
+      html += `<div class="stat-bar"><span class="bar-label">${esc(tool.name)}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span class="bar-count">${tool.count}</span></div>`;
+    }
+    html += '</div></div>';
+  }
+  
+  // Stations bar chart
+  if (stations.length > 0) {
+    const maxStationCount = Math.max(...stations.map(s => s.count));
+    html += '<div class="stats-section"><h4>Stations Visited</h4><div class="stats-bars">';
+    for (const station of stations.slice(0, 5)) {
+      const pct = (station.count / maxStationCount) * 100;
+      html += `<div class="stat-bar"><span class="bar-label">${esc(station.label)}</span><div class="bar-track"><div class="bar-fill station" style="width:${pct}%"></div></div><span class="bar-count">${station.count}</span></div>`;
+    }
+    html += '</div></div>';
+  }
+  
+  // Hourly activity (simple sparkline-style)
+  if (hourCounts.length === 24 && hourCounts.some(h => h > 0)) {
+    const maxHour = Math.max(...hourCounts);
+    html += '<div class="stats-section"><h4>Activity by Hour</h4><div class="hour-chart">';
+    for (let h = 0; h < 24; h++) {
+      const count = hourCounts[h];
+      const height = maxHour > 0 ? (count / maxHour) * 100 : 0;
+      const title = `${h}:00 — ${count} deeds`;
+      html += `<div class="hour-bar" style="height:${height}%" title="${title}"></div>`;
+    }
+    html += '</div><div class="hour-labels"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div></div>';
+  }
+  
+  html += '</div>';
+  return html;
+}
+
+async function openJournal(date) {
   const modal = document.getElementById('journal-modal');
   const body = document.getElementById('journal-body');
   const sub = document.getElementById('journal-date');
   if (!modal || !body) return;
+  
+  archiveDate = date ? new Date(date) : new Date();
   modal.classList.remove('hidden');
-  body.innerHTML = '<p class="journal-loading">Unrolling today’s parchment…</p>';
+  body.innerHTML = '<p class="journal-loading">Unrolling the parchment…</p>';
+  
   try {
-    const res = await fetch('/api/journal');
+    const dateKey = archiveDate.toISOString().split('T')[0];
+    const res = await fetch(`/api/archive?date=${dateKey}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     renderJournal(data, body, sub);
   } catch (err) {
-    body.innerHTML = `<p class="journal-loading">Could not read the journal (${esc(err.message)}).</p>`;
+    body.innerHTML = `<p class="journal-loading">Could not read the chronicle (${esc(err.message)}).</p>`;
   }
+}
+
+function navigateArchive(days) {
+  archiveDate.setDate(archiveDate.getDate() + days);
+  openJournal(archiveDate);
+}
+
+function goToToday() {
+  openJournal(new Date());
 }
 
 function setupUI() {
@@ -538,11 +747,275 @@ function setupUI() {
     ambience.toggle();
     updateAmbienceButton();
   });
-  document.getElementById('journal-btn')?.addEventListener('click', openJournal);
+  document.getElementById('journal-btn')?.addEventListener('click', () => openJournal(new Date()));
   document.getElementById('journal-close')?.addEventListener('click', closeJournal);
   document.getElementById('journal-modal')?.addEventListener('click', (event) => {
     if (event.target && event.target.id === 'journal-modal') closeJournal();
   });
+  
+  // Archive navigation buttons
+  document.getElementById('archive-prev')?.addEventListener('click', () => navigateArchive(-1));
+  document.getElementById('archive-next')?.addEventListener('click', () => navigateArchive(1));
+  document.getElementById('archive-today')?.addEventListener('click', goToToday);
+
+  // --- Legibility: canvas mouse tracking for hover tooltips and row highlights ---
+  const canvas = document.getElementById('room');
+  const canvasTip = document.getElementById('canvas-tip');
+  
+  // Enhance tooltip accessibility
+  canvasTip.setAttribute('role', 'tooltip');
+  canvasTip.setAttribute('aria-hidden', 'true');
+  canvasTip.setAttribute('aria-live', 'polite');
+  canvasTip.setAttribute('aria-atomic', 'true');
+  canvasTip.setAttribute('aria-label', 'Agent or station information');
+
+  // Mouse state tracking
+  let mouse = { x: -1, y: -1, over: null }; // over: {kind:'agent'|'station', id}
+
+  // Helper functions for hit testing
+  function hitTest(mx, my) {
+    if (!layout) return null;
+    // Agents first (frontmost = larger y first)
+    const sortedAgents = Array.from(agents.values()).sort((a, b) => b.y - a.y);
+    for (const a of sortedAgents) {
+      const dx = mx - a.x, dy = my - (a.y - 25 * layout.cs);
+      if (dx * dx + dy * dy < (30 * layout.cs) ** 2) {
+        return { kind: 'agent', id: a.sessionID };
+      }
+    }
+    // Stations
+    for (const [id, st] of Object.entries(layout.stations)) {
+      const dx = mx - st.x, dy = my - (st.y - 25 * layout.cs);
+      if (dx * dx + dy * dy < (70 * layout.cs) ** 2) {
+        return { kind: 'station', id };
+      }
+    }
+    return null;
+  }
+
+  // Tooltip rendering
+  function renderCanvasTip(over) {
+    if (!canvasTip) return;
+    let html = '';
+    if (!over) {
+      canvasTip.hidden = true;
+      return;
+    }
+    if (over.kind === 'agent') {
+      const a = agents.get(over.id);
+      if (!a) {
+        canvasTip.hidden = true;
+        return;
+      }
+      const sid = String(a.sessionID || 'local').replace(/^ses[_-]?/i, '');
+      const who = `${['Mage', 'Knight', 'Ranger', 'Scholar'][a.classId || 0] || 'Adventurer'} · …${sid.slice(-4)}`;
+      let what;
+      if (a.state === 'work' && a.station) {
+        const meta = STATION_META[a.station];
+        what = `Working at <b style="color:${meta.color}">${meta.label}</b> — <code>${a.tool || 'a deed'}</code>`;
+      } else if (a.state === 'walk' && a.targetStation) {
+        const meta = STATION_META[a.targetStation];
+        what = `Heading to <b>${meta?.label || 'a station'}</b>${a.tool ? ` — <code>${a.tool}</code>` : ''}`;
+      } else if (a.state === 'stroll') {
+        what = 'Strolling to the lounge for a break';
+      } else {
+        what = a.lastEventAt ? `Dozing — last deed: <code>${a.tool || 'unknown'}</code>` : 'Dozing — awaiting their first deed';
+      }
+      html = `<div class="tip-who">${who}</div><div class="tip-what">${what}</div><div class="tip-hint">click to find their deeds in the log</div>`;
+    } else {
+      const meta = STATION_META[over.id];
+      let working = 0, heading = 0;
+      for (const a of agents.values()) {
+        if (a.state === 'work' && a.station === over.id) working++;
+        else if (a.state === 'walk' && a.targetStation === over.id) heading++;
+      }
+      const people = working + heading
+        ? `${working} at work${heading ? ` · ${heading} heading over` : ''}`
+        : 'quiet — awaiting deeds';
+      // Enhanced station tooltip with tool count badge
+      const stationTools = STATIONS.find(s => s.id === over.id);
+      const toolCount = stationTools?.patterns?.length || 0;
+      let toolsDisplay = stationTools?.patterns?.slice(0, 3).join(', ') || 'tools';
+      if (toolCount > 3) toolsDisplay += ` <span class="tool-count">+${toolCount - 3} more</span>`;
+      html = `
+        <div class="tip-who" style="color:${meta.color}">${meta.label}</div>
+        <div class="tip-tools">
+          <div class="tools-list">${toolsDisplay}</div>
+          <div class="tool-count-badge ${people.includes('heading over') ? 'active' : ''}">${people}</div>
+        </div>
+        <div class="tip-hint">${stationTools?.label || 'Station'}</div>
+      `;
+    }
+    // Update content only if changed
+    if (canvasTip._html !== html) {
+      canvasTip.innerHTML = html;
+      canvasTip._html = html;
+    }
+    // Position
+    canvasTip.hidden = false;
+    let left = mouse.x + 16;
+    let top = mouse.y + 18;
+    const tw = canvasTip.offsetWidth;
+    const th = canvasTip.offsetHeight;
+    if (left + tw > layout.w - 8) left = mouse.x - tw - 14;
+    if (top + th > layout.h - 8) top = mouse.y - th - 12;
+    canvasTip.style.left = `${Math.max(8, left)}px`;
+    canvasTip.style.top = `${Math.max(8, top)}px`;
+    
+    // Update ARIA attributes for screen readers
+    if (over) {
+      let roleText = over.kind === 'agent' ? 'Agent' : 'Station';
+      let nameText = over.kind === 'agent' 
+        ? `Agent ${over.id.substring(0, 8)} - ${over.tool || 'Unknown tool'}`
+        : `Station ${over.id} - ${meta?.label || 'Unknown'}`;
+      canvasTip.setAttribute('aria-label', `${nameText} - ${over.kind}`);
+    } else {
+      canvasTip.setAttribute('aria-label', 'No element hovered');
+    }
+  }
+
+  // --- Enhanced mouse tracking for better tooltip positioning ---
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    mouse.x = mx;
+    mouse.y = my;
+    mouse.over = hitTest(mx, my);
+    // Update hovered flags for all agents based on current mouse.over
+    for (const a of agents.values()) {
+      a.hovered = (mouse.over?.kind === 'agent' && mouse.over.id === a.sessionID);
+    }
+    renderCanvasTip(mouse.over);
+    tooltipHovered = true;
+  });
+
+  // --- Persistent tooltip behavior ---
+  let tooltipHovered = false;
+
+  // Touch support for mobile devices
+  canvas.addEventListener('touchstart', (e) => {
+    if (!e.touches || e.touches.length === 0) return;
+    const touch = e.touches[0];
+    const rect = canvas.getBoundingClientRect();
+    const mx = touch.clientX - rect.left;
+    const my = touch.clientY - rect.top;
+    const over = hitTest(mx, my);
+    if (over?.kind === 'agent') {
+      // For touch devices, click behavior instead of hover
+      const sid = over.id;
+      const row = logListEl.querySelector(`[data-session="${CSS.escape(sid)}"]`);
+      if (row) {
+        row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        row.classList.add('flash');
+        const agent = agents.get(sid);
+        if (agent) agent.highlightUntil = performance.now() + 2500;
+      }
+    }
+  });
+
+  // Persistent tooltip: stay open when moving between canvas and tooltip
+  if (canvasTip) {
+    canvasTip.addEventListener('mouseenter', () => {
+      tooltipHovered = true;
+    });
+    canvasTip.addEventListener('mouseleave', () => {
+      // Delay closing to allow mouseleave from canvas to propagate
+      setTimeout(() => {
+        if (!tooltipHovered && mouse.over) {
+          canvasTip.hidden = true;
+          mouse.over = null;
+          for (const a of agents.values()) a.hovered = false;
+        }
+      }, 100);
+    });
+    // Click to dismiss
+    canvasTip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      canvasTip.hidden = true;
+      mouse.over = null;
+      for (const a of agents.values()) a.hovered = false;
+      tooltipHovered = false;
+    });
+  }
+
+  canvas.addEventListener('mouseleave', () => {
+    mouse.x = -1; mouse.y = -1; mouse.over = null;
+    for (const a of agents.values()) a.hovered = false;
+    // Don't close tooltip immediately if user is moving to it
+    setTimeout(() => {
+      if (!tooltipHovered) {
+        if (canvasTip) canvasTip.hidden = true;
+      }
+    }, 150);
+  });
+
+  // --- Keyboard navigation support for accessibility ---
+  canvas.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !canvasTip.hidden) {
+      canvasTip.hidden = true;
+      mouse.over = null;
+      for (const a of agents.values()) a.hovered = false;
+      tooltipHovered = false;
+    }
+  });
+
+  canvas.addEventListener('click', () => {
+    if (!mouse.over) return;
+    if (mouse.over.kind === 'agent') {
+      // Flash the log rows for this sessionID (scroll into view)
+      const sid = mouse.over.id;
+      const rows = logListEl.querySelectorAll(`[data-session="${CSS.escape(sid)}"]`);
+      const row = rows && rows[0];
+      if (row) {
+        row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        row.classList.remove('flash');
+        requestAnimationFrame(() => row.classList.add('flash'));
+        // Also give the agent a brief highlight ring
+        const agent = agents.get(sid);
+        if (agent) agent.highlightUntil = performance.now() + 2500;
+      }
+    } else if (mouse.over.kind === 'station') {
+      // Pulse the station glow
+      const st = layout.stations[mouse.over.id];
+      if (st) {
+        stationActive[mouse.over.id] = performance.now();
+        const meta = STATION_META[mouse.over.id];
+        if (meta) {
+          const { x, y } = st;
+          burstAt(sparks, x, y, meta.color, 10, layout);
+        }
+      }
+    }
+  });
+
+  // Log panel: mouseover/mouseout for agent row hover
+  let rowHoverSession = null;
+  logListEl.addEventListener('mouseover', (e) => {
+    const row = e.target.closest('.log-row');
+    const sid = row?.dataset.session || null;
+    if (sid === rowHoverSession) return;
+    rowHoverSession = sid;
+    for (const a of agents.values()) a.rowHover = (a.sessionID === sid);
+    if (row) row.classList.add('hover');
+  });
+
+  logListEl.addEventListener('mouseleave', (e) => {
+    if (!rowHoverSession) return;
+    rowHoverSession = null;
+    for (const a of agents.values()) a.rowHover = false;
+    const active = e.relatedTarget && logListEl.contains(e.relatedTarget);
+    if (!active) {
+      const activeRow = logListEl.querySelector('.log-row.hover');
+      if (activeRow) activeRow.classList.remove('hover');
+    }
+  });
+
+  // Setup log row interactivity (collapsing, detail toggle, agent summon)
+  setupLogRowInteractivity();
+
+  // Update log hint header
+  updateLogHint();
 }
 
 function boot() {
