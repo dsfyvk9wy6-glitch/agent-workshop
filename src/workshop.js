@@ -407,7 +407,9 @@ function drawDust(ts, dt) {
 function drawDayNightOverlay() {
   if (!layout) return;
   
-  const hour = new Date().getHours();
+  // Use local time from the browser, not UTC
+  const now = new Date();
+  const hour = now.getHours(); // This gives local hour in browser's timezone
   let overlayColor = null;
   let opacity = 0;
   
