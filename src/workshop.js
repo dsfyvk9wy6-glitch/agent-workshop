@@ -37,6 +37,13 @@ let sparks = [];
 let dust = [];
 let layout = null;
 
+// --- Weather state ---
+let currentWeather = { temperature: null, condition: null, precipitation: 0 };
+let rainDrops = [];
+
+// --- Hall decay state ---
+let hallDecayed = false;
+
 // --- Owl Post: silence detection per sessionID ---
 // Active ≥5min then quiet ~3min → owl event
 const sessionLastActivity = new Map(); // sessionID → timestamp of last event
@@ -282,6 +289,18 @@ function initDust() {
   }
 }
 
+function initRain() {
+  rainDrops = [];
+  for (let i = 0; i < 60; i++) {
+    rainDrops.push({
+      x: Math.random(),
+      y: Math.random(),
+      speed: 0.4 + Math.random() * 0.3,
+      length: 8 + Math.random() * 12,
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Canvas sizing / layout
 // ---------------------------------------------------------------------------
@@ -386,6 +405,91 @@ function drawDust(ts, dt) {
   ctx.restore();
 }
 
+function drawDayNightOverlay() {
+  if (!layout) return;
+  
+  const hour = new Date().getHours();
+  let overlayColor = null;
+  let opacity = 0;
+  
+  // Night: 8 PM to 6 AM — cool blue tint
+  if (hour >= 20 || hour < 6) {
+    overlayColor = 'rgba(30, 58, 138, ';
+    opacity = 0.15;
+  }
+  // Dawn: 6 AM to 8 AM — warm golden
+  else if (hour >= 6 && hour < 8) {
+    overlayColor = 'rgba(251, 191, 36, ';
+    opacity = 0.08;
+  }
+  // Dusk: 6 PM to 8 PM — warm orange
+  else if (hour >= 18 && hour < 20) {
+    overlayColor = 'rgba(249, 115, 22, ';
+    opacity = 0.1;
+  }
+  
+  if (!overlayColor) return;
+  
+  ctx.save();
+  ctx.fillStyle = `${overlayColor}${opacity})`;
+  ctx.fillRect(0, 0, layout.w, layout.h);
+  ctx.restore();
+}
+
+function drawWeatherEffects() {
+  if (!layout) return;
+  
+  // Rain: condition 51-67 (drizzle to rain) or precipitation > 0
+  const isRainy = currentWeather.condition >= 51 && currentWeather.condition <= 67;
+  const hasPrecip = currentWeather.precipitation > 0;
+  
+  if (!isRainy && !hasPrecip) return;
+  
+  ctx.save();
+  ctx.strokeStyle = 'rgba(147, 197, 253, 0.3)';
+  ctx.lineWidth = 1;
+  
+  for (const drop of rainDrops) {
+    const x = drop.x * layout.w;
+    const y = drop.y * layout.h;
+    
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 2, y + drop.length);
+    ctx.stroke();
+    
+    // Move drop down
+    drop.y += drop.speed * 0.01;
+    if (drop.y > 1) {
+      drop.y = 0;
+      drop.x = Math.random();
+    }
+  }
+  
+  ctx.restore();
+}
+
+function drawHallDecay() {
+  if (!layout || !hallDecayed) return;
+  
+  // Dust intensifies when hall is decaying
+  ctx.save();
+  ctx.globalAlpha = 0.3;
+  ctx.fillStyle = 'rgba(120, 113, 108, 0.4)';
+  
+  for (let i = 0; i < 20; i++) {
+    const x = (Math.sin(i * 73.7) * 0.5 + 0.5) * layout.w;
+    const y = (Math.cos(i * 91.3) * 0.5 + 0.5) * layout.h;
+    const r = 2 + Math.sin(i * 37.1) * 1.5;
+    
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.fill();
+  }
+  
+  ctx.restore();
+}
+
 function drawClock() {
   const { x, y, r } = layout.clock;
   ctx.save();
@@ -464,6 +568,9 @@ function frame(ts) {
   drawAgents(ctx, agents, layout, ts);
   updateAndDrawSparks(ctx, sparks, dt);
   drawDust(ts, dt);
+  drawDayNightOverlay();
+  drawWeatherEffects();
+  drawHallDecay();
   drawClock();
   if (owlActive) drawOwl();
   updateAmbience(ts);
@@ -600,8 +707,7 @@ function onToolEvent(ev, guild) {
   // We check: if no event from this session in 5min AND 3+ min since we last saw activity
   if (timeSinceLast >= fiveMin && !owlActive) {
     owlActive = true;
-    // Send owl event via WebSocket to server
-    const ws = ws; // accessible from closure
+    // Send owl event via WebSocket to server (module-level `ws` from line 66)
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
         type: 'owl-event',
@@ -623,7 +729,7 @@ function onToolEvent(ev, guild) {
   }
 
   // --- Nemesis System: check if rival station should activate ---
-  const now = performance.now();
+  // (reuses `now` from the owl-post block above — same function scope)
   const timeSinceLastNemesis = now - (nemesisStation?.lastActivity || 0);
   
   // If user has been idle for 5+ minutes, nemesis has a chance to wake
@@ -676,6 +782,34 @@ function onToolEvent(ev, guild) {
   updateStats();
 }
 
+function onHallDecay(msg) {
+  // Hall is decaying — show visual effects
+  hallDecayed = true;
+  
+  // Show a brief notification
+  const banner = document.createElement('div');
+  banner.style.position = 'fixed';
+  banner.style.bottom = '20px';
+  banner.style.left = '50%';
+  banner.style.transform = 'translateX(-50%)';
+  banner.style.background = 'rgba(120, 113, 108, 0.9)';
+  banner.style.color = '#f5ecd9';
+  banner.style.padding = '10px 20px';
+  banner.style.borderRadius = '6px';
+  banner.style.fontSize = '13px';
+  banner.style.zIndex = '101';
+  banner.style.pointerEvents = 'none';
+  banner.textContent = `The hall grows dust… (-${msg.manaLost || 0} mana, -${msg.goldLost || 0} gold)`;
+  document.body.appendChild(banner);
+  
+  // Fade out after 4 seconds
+  setTimeout(() => {
+    banner.style.transition = 'opacity 0.5s';
+    banner.style.opacity = '0';
+    setTimeout(() => banner.remove(), 500);
+  }, 4000);
+}
+
 function scheduleReconnect() {
   setStatus(initialized ? 'reconnecting' : 'offline');
   retry = Math.min(retry + 1, 6);
@@ -718,6 +852,8 @@ function connect() {
       showAchievementBanner(msg.achievement);
     } else if (msg.type === 'weather-update') {
       updateWeatherDisplay(msg.weather);
+    } else if (msg.type === 'hall-decay') {
+      onHallDecay(msg);
     }
   });
   socket.addEventListener('close', () => {
@@ -751,7 +887,7 @@ function archiveDateKey(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function renderJournal(data, body, sub) {
+function renderJournal(data, body, sub, tomeData) {
   const total = Number(data.total) || 0;
   if (sub) sub.textContent = data.date || '';
   
@@ -779,6 +915,9 @@ function renderJournal(data, body, sub) {
   // Stats section
   const statsHtml = renderArchiveStats(data);
   
+  // Tome of Days heatmap section
+  const tomeHtml = tomeData ? renderTomeHeatmap(tomeData) : '';
+  
   const rows = (data.events || []).slice().reverse().map((ev) =>
     `<div class="journal-row"><span class="jt">${esc(formatClock(ev.ts))}</span>` +
     `<span class="jdot" style="background:${esc(ev.stationColor || '#94a3b8')}"></span>` +
@@ -789,6 +928,7 @@ function renderJournal(data, body, sub) {
   body.innerHTML =
     `<p class="journal-summary">${summary}</p>` +
     statsHtml +
+    tomeHtml +
     `<p class="journal-line"><b>Most-used tools:</b> ${tools || '—'}</p>` +
     `<p class="journal-line"><b>Stations visited:</b> ${stations || '—'}</p>` +
     `<div class="journal-timeline">${rows}</div>`;
@@ -842,6 +982,54 @@ function renderArchiveStats(data) {
   return html;
 }
 
+function renderTomeHeatmap(tomeData) {
+  if (!tomeData || !tomeData.heatmap) return '';
+  
+  const heatmap = tomeData.heatmap;
+  const maxCount = Math.max(...heatmap, 1);
+  
+  // Build 7 rows (days of week) x N columns (weeks)
+  // Heatmap is flat array, we need to reshape it
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const weeks = Math.ceil(heatmap.length / 7);
+  
+  let html = '<div class="tome-section"><h4>Tome of Days</h4><div class="tome-grid">';
+  
+  // Add day labels
+  html += '<div class="tome-day-labels">';
+  for (let i = 0; i < 7; i++) {
+    html += `<div class="tome-day-label">${days[i]}</div>`;
+  }
+  html += '</div>';
+  
+  // Add grid cells
+  html += '<div class="tome-cells">';
+  for (let i = 0; i < heatmap.length; i++) {
+    const count = heatmap[i];
+    const intensity = count / maxCount;
+    const dayIndex = i % 7;
+    const weekIndex = Math.floor(i / 7);
+    
+    let bgColor = 'rgba(255,255,255,0.05)';
+    if (intensity > 0) {
+      // Gold gradient based on activity
+      const alpha = 0.2 + intensity * 0.8;
+      bgColor = `rgba(242, 193, 78, ${alpha})`;
+    }
+    
+    const title = `${count} deeds`;
+    html += `<div class="tome-cell" style="background:${bgColor}" title="${title}"></div>`;
+  }
+  html += '</div>';
+  
+  html += '</div><div class="tome-footer">';
+  html += `<span class="tome-total">${tomeData.totalEvents || 0} total events</span>`;
+  html += `<span class="tome-days">${tomeData.totalDays || 0} active days</span>`;
+  html += '</div></div>';
+  
+  return html;
+}
+
 async function openJournal(date) {
   const modal = document.getElementById('journal-modal');
   const body = document.getElementById('journal-body');
@@ -853,11 +1041,18 @@ async function openJournal(date) {
   body.innerHTML = '<p class="journal-loading">Loading the journal…</p>';
   
   try {
+    // Fetch both archive data and tome data in parallel
     const dateKey = archiveDateKey(archiveDate);
-    const res = await fetch(`/api/archive?date=${dateKey}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    renderJournal(data, body, sub);
+    const [archiveRes, tomeRes] = await Promise.all([
+      fetch(`/api/archive?date=${dateKey}`),
+      fetch('/api/tome')
+    ]);
+    
+    if (!archiveRes.ok) throw new Error(`HTTP ${archiveRes.status}`);
+    const archiveData = await archiveRes.json();
+    const tomeData = tomeRes.ok ? await tomeRes.json() : null;
+    
+    renderJournal(archiveData, body, sub, tomeData);
   } catch (err) {
     body.innerHTML = `<p class="journal-loading">Could not read the journal (${esc(err.message)}).</p>`;
   }
@@ -1203,6 +1398,10 @@ function setupUI() {
       weatherDisplay.style.opacity = '0';
       return;
     }
+    
+    // Store weather state for canvas effects
+    currentWeather = weather;
+    
     const temp = Math.round(weather.temperature);
     const condition = weather.condition;
     const precip = weather.precipitation || 0;
@@ -1423,10 +1622,12 @@ function setupUI() {
     ctx.stroke();
     ctx.restore();
   }
+}
 
-  function frame(ts) {
+function boot() {
   handleResize();
   initDust();
+  initRain();
   setupUI();
   updateStats();
   updateAmbienceButton();

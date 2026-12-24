@@ -749,6 +749,66 @@
       margin-top: 4px;
     }
 
+    /* Tome of Days heatmap */
+    .tome-section {
+      margin: 14px 0;
+      padding: 12px;
+      background: rgba(15, 23, 42, 0.4);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .tome-section h4 {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--accent);
+      margin-bottom: 10px;
+      font-family: var(--sans);
+    }
+    .tome-grid {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .tome-day-labels {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 9px;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+    .tome-day-label {
+      height: 14px;
+      display: flex;
+      align-items: center;
+      width: 28px;
+    }
+    .tome-cells {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(7, 14px);
+      gap: 3px;
+      flex: 1;
+    }
+    .tome-cell {
+      border-radius: 2px;
+      cursor: pointer;
+      transition: opacity 0.2s;
+    }
+    .tome-cell:hover {
+      opacity: 0.8;
+    }
+    .tome-footer {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--muted);
+      font-family: var(--mono);
+      padding-top: 6px;
+      border-top: 1px solid var(--line);
+    }
+
     .stat-bar {
       display: grid;
       grid-template-columns: 110px minmax(0, 1fr) 30px;

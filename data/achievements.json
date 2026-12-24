@@ -3,7 +3,7 @@
   "firstBlood": true,
   "nightOwl": false,
   "century": true,
-  "toolCollector": false,
+  "toolCollector": true,
   "marathon": true,
   "streakKeeper": true,
   "weekendWatch": false,
@@ -14,10 +14,13 @@
     "grep",
     "read",
     "edit",
-    "test final"
+    "test final",
+    "skill",
+    "browser tabs open",
+    "browser wait"
   ],
   "lastDate": "2026-12-24",
-  "currentStreak": 82,
-  "bestStreak": 82,
-  "dailyCount": 82
+  "currentStreak": 279,
+  "bestStreak": 279,
+  "dailyCount": 279
 }
