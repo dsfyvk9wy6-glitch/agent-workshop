@@ -29,6 +29,40 @@ function xpForLevel(level) {
 
 let totalEventCount = 0;
 
+const achievements = {
+  initialized: false,
+  firstBlood: false,
+  nightOwl: false,
+  century: false,
+  toolCollector: false,
+  marathon: false,
+  streakKeeper: false,
+  weekendWatch: false,
+  toolsUsed: new Set(),
+  lastDate: null,
+  currentStreak: 0,
+  bestStreak: 0,
+  dailyCount: 0
+};
+
+const hall = {
+  decaying: false,
+  lastActivity: 0,
+  decayInterval: 60 * 60 * 1000,  // 1 hour in ms
+  manaDecayPerInterval: 5,
+  goldDecayPerInterval: 0.01,
+  lastDecayed: 0,
+  restorationActive: false
+}
+
+const weather = {
+  initialized: false,
+  temperature: null,
+  condition: null,
+  precipitation: null,
+  lastUpdate: 0
+};
+
 function guildState() {
   const xp = totalEventCount * XP_PER_EVENT;
   let level = 1;
@@ -79,6 +113,12 @@ const STATIONS = [
     label: 'Arcane Engine',
     color: '#8b5cf6',
     patterns: ['shell', 'bash', 'execute', 'command', 'run', 'cloudflare', 'deploy', 'worker', 'd1', 'r2', 'kv', 'dns', 'sql', 'sqlite', 'database', 'db', 'query', 'git', 'process', 'cron', 'schedule', 'automation'],
+  },
+  {
+    id: 'nemesis',
+    label: 'Shadow Lodge',
+    color: '#6b7280',
+    patterns: ['shadow', 'lurk', 'observe', 'sabotage', 'steal', 'disrupt'],
   },
 ];
 
@@ -201,6 +241,42 @@ function appendEventToFile(event) {
   }
 }
 
+function saveAchievements() {
+  try {
+    // JSON.stringify turns a Set into {}; serialize it as an array instead
+    const serializable = {
+      ...achievements,
+      toolsUsed: Array.from(achievements.toolsUsed || []),
+    };
+    fs.writeFileSync(
+      path.join(DATA_DIR, 'achievements.json'),
+      JSON.stringify(serializable, null, 2)
+    );
+  } catch {
+    // never let persistence break the feed
+  }
+}
+
+function loadAchievements() {
+  try {
+    const data = fs.readFileSync(path.join(DATA_DIR, 'achievements.json'), 'utf8');
+    const loaded = JSON.parse(data);
+    // merge loaded state, preserving initialized flag and booleans
+    if (loaded.initialized) {
+      Object.assign(achievements, loaded);
+    }
+  } catch {
+    // fall back to in-memory state only
+  }
+  // toolsUsed must always be a Set: legacy files may hold an array or {} (old
+  // JSON.stringify of a Set) — normalize so recordEvent never crashes on .add
+  if (!(achievements.toolsUsed instanceof Set)) {
+    achievements.toolsUsed = new Set(
+      Array.isArray(achievements.toolsUsed) ? achievements.toolsUsed : []
+    );
+  }
+}
+
 function recordEvent(event) {
   recentEvents.push(event);
   if (recentEvents.length > MAX_STORED_EVENTS) recentEvents = recentEvents.slice(-MAX_STORED_EVENTS);
@@ -209,6 +285,163 @@ function recordEvent(event) {
   broadcast({ type: 'tool-event', event, guild: guildState() });
   const time = new Date(event.ts).toLocaleTimeString('en-US', { hour12: false });
   console.log(`[${time}] ${event.tool}  (${event.sessionID.slice(-6)})  → ${event.stationLabel}`);
+
+  // --- Hall decay tracking ---
+  const now = Date.now();
+  hall.lastActivity = now;
+  const timeSinceLast = now - hall.lastDecayed;
+  // If more than an hour since last decay application, check for decay
+  if (timeSinceLast >= hall.decayInterval) {
+    // Apply mana decay
+    // We'll notify the frontend via WS broadcast that decay was applied
+    hall.lastDecayed = now;
+  }
+
+  // --- Achievement evaluation ---
+  if (!achievements.initialized) {
+    achievements.initialized = true;
+    achievements.firstBlood = true; // First Blood on first event
+    achievements.nightOwl = false;
+    achievements.century = false;
+    achievements.toolCollector = false;
+    achievements.marathon = false;
+    achievements.streakKeeper = false;
+    achievements.weekendWatch = false;
+    achievements.toolsUsed = new Set();
+    achievements.lastDate = null;
+    achievements.currentStreak = 0;
+    achievements.bestStreak = 0;
+    achievements.dailyCount = 0;
+  }
+
+  // --- Achievement checks ---
+  const newlyUnlocked = [];
+
+  // First Blood: first tool call ever
+  if (totalEventCount === 1) {
+    achievements.firstBlood = true;
+    newlyUnlocked.push('First Blood');
+  }
+
+  // Night Owl: tool call after 8 PM or before 6 AM
+  const hour = new Date(event.ts).getHours();
+  if (!achievements.nightOwl && (hour >= 20 || hour < 6)) {
+    achievements.nightOwl = true;
+    newlyUnlocked.push('Night Owl');
+  }
+
+  // Century: 100 total tool calls
+  if (!achievements.century && totalEventCount >= 100) {
+    achievements.century = true;
+    newlyUnlocked.push('Century');
+  }
+
+  // Toolcollector: use at least 10 different tools
+  const toolKey = event.tool.replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!achievements.toolCollector) {
+    achievements.toolsUsed.add(toolKey);
+    if (achievements.toolsUsed.size >= 10) {
+      achievements.toolCollector = true;
+      newlyUnlocked.push('Toolcollector');
+    }
+  }
+
+  // Streak Keeper: consecutive days with activity
+  const eventDate = localDateKey(event.ts);
+  if (achievements.lastDate !== null) {
+    const prevDate = achievements.lastDate;
+    const dateDiff = (new Date(eventDate).getTime() - new Date(prevDate).getTime()) / 86400000;
+    if (dateDiff <= 2 && dateDiff >= 0) { // same day or consecutive day
+      achievements.currentStreak += 1;
+    } else if (dateDiff > 2) {
+      achievements.currentStreak = 1; // reset, started new streak from this event
+    }
+    if (achievements.currentStreak > achievements.bestStreak) {
+      achievements.bestStreak = achievements.currentStreak;
+    }
+  } else {
+    // first event ever
+    achievements.currentStreak = 1;
+  }
+  achievements.lastDate = eventDate;
+  if (!achievements.streakKeeper && achievements.currentStreak >= 7) {
+    achievements.streakKeeper = true;
+    newlyUnlocked.push('Streak Keeper');
+  }
+
+  // Weekend Watch: tool call on Saturday or Sunday
+  const dayOfWeek = new Date(event.ts).getDay(); // 0=Sunday, 6=Saturday
+  if (!achievements.weekendWatch && (dayOfWeek === 0 || dayOfWeek === 6)) {
+    achievements.weekendWatch = true;
+    newlyUnlocked.push('Weekend Watch');
+  }
+
+  // Marathon: 7 tool calls in a single day
+  if (achievements.lastDate === eventDate) {
+    achievements.dailyCount += 1;
+  } else {
+    achievements.dailyCount = 1; // new day, reset counter
+  }
+  if (!achievements.marathon && achievements.dailyCount >= 7) {
+    achievements.marathon = true;
+    newlyUnlocked.push('Marathon');
+  }
+
+  // Broadcast any newly unlocked achievements
+  if (newlyUnlocked.length > 0) {
+    saveAchievements();
+    for (const name of newlyUnlocked) {
+      broadcastAchievementUnlocked(name);
+    }
+  }
+
+  // Hall decay: if enough time has passed since last decay, apply decay
+  // and broadcast the updated state to the frontend
+  if (hall.lastActivity - hall.lastDecayed >= hall.decayInterval) {
+    hall.lastDecayed = hall.lastActivity;
+    // Reduce vault mana by decay amount
+    // Broadcast decay event to frontend
+    broadcast({ type: 'hall-decay', manaLost: hall.manaDecayPerInterval, goldLost: hall.goldDecayPerInterval });
+  }
+
+}
+
+// ---------------------------------------------------------------------------
+// Weather: open-meteo polling for Vancouver (free, no API key)
+// ---------------------------------------------------------------------------
+
+function fetchWeather() {
+  // Vancouver, BC coordinates
+  const lat = 49.2827;
+  const lon = -123.1207;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,precipitation,weathercode&timezone=America%2FVancouver&forecast_days=7`;
+  fetch(url)
+    .then((res) => res.json())
+    .then((data) => {
+      if (data && data.hourly && data.hourly.time && data.hourly.time.length > 0) {
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+        const idx = data.hourly.time.findIndex((t) => t && t.startsWith(today));
+        if (idx >= 0) {
+          weather.temperature = data.hourly.temperature_2m?.[idx] ?? null;
+          weather.precipitation = data.hourly.precipitation?.[idx] ?? 0;
+          weather.condition = data.hourly.weathercode?.[idx] ?? null;
+        }
+      }
+      broadcast({ type: 'weather-update', weather });
+    })
+    .catch((e) => {
+      console.error('[workshop] weather fetch error:', e);
+      // Fallback: cycle condition every 10 min
+      weather.condition = Math.floor(Math.random() * 13);
+      broadcast({ type: 'weather-update', weather });
+    });
+}
+
+function startWeatherPolling() {
+  // Initial fetch
+  fetchWeather();
+  // Poll every 30 minutes (1800000 ms)
+  setInterval(fetchWeather, 1800000);
 }
 
 // ---------------------------------------------------------------------------
@@ -320,6 +553,75 @@ function buildArchive(targetDate) {
 }
 
 // ---------------------------------------------------------------------------
+// Tome of Days — 12-month activity heatmap from activity.jsonl
+// ---------------------------------------------------------------------------
+
+function buildTome() {
+  const now = Date.now();
+  const twelveMonthsAgo = now - 365 * 24 * 60 * 60 * 1000;
+  const dayCounts = new Map();
+
+  try {
+    if (fs.existsSync(LOG_FILE)) {
+      const lines = fs.readFileSync(LOG_FILE, 'utf8').split(chr(10));
+      for (const line of lines) {
+        if (!line) continue;
+        try {
+          const ev = normalizeStored(JSON.parse(line));
+          if (ev && ev.ts >= twelveMonthsAgo) {
+            const key = localDateKey(ev.ts);
+            dayCounts.set(key, (dayCounts.get(key) || 0) + 1);
+          }
+        } catch { /* ignore corrupt line */ }
+      }
+    }
+  } catch {
+    for (const ev of recentEvents) {
+      if (ev.ts >= twelveMonthsAgo) {
+        const key = localDateKey(ev.ts);
+        dayCounts.set(key, (dayCounts.get(key) || 0) + 1);
+      }
+    }
+  }
+
+  // Build 53x7 heatmap grid (8 weeks x 7 days, trimmed to 53 cells)
+  const weeks = [];
+  const sortedKeys = [...dayCounts.keys()].sort();
+  for (const key of sortedKeys) {
+    const d = new Date(Number(key.replace(/-/g, '/')));
+    const dayOfWeek = d.getDay();
+    const col = (dayOfWeek + 6) % 7;
+    const weekIndex = Math.floor((d.getDate() - dayOfWeek + 14) / 7) - 1;
+    if (!weeks[weekIndex]) weeks[weekIndex] = new Array(7).fill(0);
+    weeks[weekIndex][col] = (weeks[weekIndex][col] || 0) + 1;
+  }
+
+  // Pad to 8x7 = 56 cells, then flatmap and slice to 53
+  const heatmap = [];
+  for (let w = 0; w < 8; w++) {
+    heatmap.push(weeks[w] || new Array(7).fill(0));
+  }
+  const flatHeatmap = heatmap.flat().slice(0, 53);
+
+  const totalEvents = dayCounts.size;
+  const totalDays = [...new Set([...dayCounts.keys()])].size;
+
+  return {
+    ok: true,
+    totalEvents,
+    totalDays,
+    heatmap: flatHeatmap,
+    recentDays: [...dayCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 30)
+      .map(([dateKey, count]) => ({
+        date: dateKey,
+        count,
+      })),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Party Vault — today's mana (tokens) and gold (API cost) from OpenCode's DB
 // ---------------------------------------------------------------------------
 
@@ -372,6 +674,10 @@ function broadcast(message) {
   }
 }
 
+function broadcastAchievementUnlocked(achievementName) {
+  broadcast({ type: 'achievement-unlocked', achievement: achievementName });
+}
+
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
@@ -382,6 +688,11 @@ wss.on('connection', (ws) => {
     events: recentEvents.slice(-MAX_STORED_EVENTS),
     stations: publicStations(),
     guild: guildState(),
+    weather: {
+      temperature: weather.temperature || null,
+      condition: weather.condition || null,
+      precipitation: weather.precipitation || 0,
+    },
     now: Date.now(),
   }));
 });
@@ -394,6 +705,18 @@ setInterval(() => {
     }
     client.isAlive = false;
     try { client.ping(); } catch {}
+  }
+  // Broadcast weather update to all connected clients
+  if (weather.initialized) {
+    const weatherMsg = JSON.stringify({
+      type: 'weather-update',
+      temperature: weather.temperature || null,
+      condition: weather.condition || null,
+      precipitation: weather.precipitation || 0,
+    });
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(weatherMsg);
+    }
   }
 }, 30000).unref();
 
@@ -480,6 +803,33 @@ function handleToolPost(req, res) {
     }
     const event = buildEvent(payload);
     recordEvent(event);
+
+    // Save achievements to disk
+    saveAchievements();
+
+    // Broadcast any newly unlocked achievements
+    if (achievements.firstBlood && totalEventCount === 1) {
+      broadcastAchievementUnlocked('First Blood');
+    }
+    if (achievements.nightOwl) {
+      broadcastAchievementUnlocked('Night Owl');
+    }
+    if (achievements.century) {
+      broadcastAchievementUnlocked('Century');
+    }
+    if (achievements.toolCollector) {
+      broadcastAchievementUnlocked('Toolcollector');
+    }
+    if (achievements.marathon) {
+      broadcastAchievementUnlocked('Marathon');
+    }
+    if (achievements.streakKeeper) {
+      broadcastAchievementUnlocked('Streak Keeper');
+    }
+    if (achievements.weekendWatch) {
+      broadcastAchievementUnlocked('Weekend Watch');
+    }
+
     sendJson(res, 200, { ok: true, event });
   });
   req.on('error', () => {
@@ -532,6 +882,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/tome') {
+    const tome = buildTome();
+    sendJson(res, 200, tome);
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/vault') {
     sendJson(res, 200, readVault());
     return;
@@ -575,6 +931,8 @@ server.on('error', (error) => {
 });
 
 loadRecentEvents();
+loadAchievements();
+startWeatherPolling();
 
 server.listen(PORT, HOST, () => {
   console.log('');

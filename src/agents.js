@@ -1,14 +1,38 @@
 // Little agents that walk between workshop stations and work on tool calls.
+//
+// Art direction (settled 2026-12-24): real people in a grounded workspace —
+// crisp flat vector shapes, ~2.5-head proportions, distinct silhouette per
+// archetype, small held props. RPG energy lives in the UI language, not in
+// spell effects: no capes, no glowing sigils, just people working.
 
-import { TAU, STATION_META, SLOT_OFFSETS, slotPosition, rgba, rr } from './scene.js';
+import { TAU, STATION_META, SLOT_OFFSETS, slotPosition, rgba, rr, clamp } from './scene.js';
 
 export const MAX_AGENTS = 14;
 export const AGENT_IDLE_MS = 26000;
 export const BUBBLE_MS = 4200;
 
 const ARCHETYPE_COUNT = 4;
+export const ARCHETYPE_NAMES = ['Scholar', 'Artificer', 'Scout', 'Scribe'];
 const SKIN_TONES = ['#f3d0b0', '#e9bd98', '#d7a077', '#b97c55', '#94603f', '#f1c4a0'];
 const HAIR_TONES = ['#2b1b12', '#4a2c18', '#6b3f1f', '#9b5520', '#8b6044', '#c9b28a', '#1f1a24'];
+
+// Tight, cohesive wardrobe palette — muted adventure-casual, no rainbow hues.
+const CLOTHES = [
+  '#b5543c', // terracotta
+  '#5d7a52', // olive
+  '#4a7a8a', // slate teal
+  '#c9973b', // mustard
+  '#4a6fa5', // dusty blue
+  '#8a8f98', // stone grey
+  '#a8574f', // rust
+  '#5d6b7a', // steel
+];
+const PANTS = ['#3a3f4a', '#4a3b2f', '#2f3a3f', '#44384a', '#3d3a33', '#333d33'];
+const BOOTS = ['#2a2118', '#33261a', '#241d16', '#3a2a1c'];
+const HATS = ['#5d7a52', '#4a6fa5', '#b5543c', '#8a8f98', '#c9973b', '#6b4f8a'];
+const SCARVES = ['#c9973b', '#b5543c', '#5d7a52', '#8a8f98'];
+
+const OUTLINE = 'rgba(27,23,18,0.9)';
 
 function hashCode(text) {
   let hash = 0;
@@ -23,6 +47,17 @@ function stationOf(ev) {
 
 function restSpotsOf(layout) {
   return layout.restSpots || layout.lounge;
+}
+
+// Lighten (+amt) or darken (-amt) a hex colour for cheap shading.
+function shade(hex, amt) {
+  const clean = String(hex).replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((ch) => ch + ch).join('') : clean;
+  const num = parseInt(full, 16) || 0;
+  const r = clamp(((num >> 16) & 255) + amt, 0, 255);
+  const g = clamp(((num >> 8) & 255) + amt, 0, 255);
+  const b = clamp((num & 255) + amt, 0, 255);
+  return `rgb(${r | 0},${g | 0},${b | 0})`;
 }
 
 // Every resting agent holds one claimed seat (restIdx). Pick the nearest free seat from
@@ -64,6 +99,13 @@ export function createAgent(sessionID, layout, agents) {
     classId: (hash >>> 3) % ARCHETYPE_COUNT,
     skin: SKIN_TONES[(hash >>> 5) % SKIN_TONES.length],
     hair: HAIR_TONES[(hash >>> 9) % HAIR_TONES.length],
+    cloth: CLOTHES[(hash >>> 11) % CLOTHES.length],
+    pants: PANTS[(hash >>> 13) % PANTS.length],
+    boot: BOOTS[(hash >>> 15) % BOOTS.length],
+    hairStyle: (hash >>> 17) % 5,
+    hat: HATS[(hash >>> 21) % HATS.length],
+    scarfColor: SCARVES[(hash >>> 23) % SCARVES.length],
+    wearsScarf: (hash & 7) === 0,
     x: rest.x,
     y: rest.y,
     targetX: rest.x,
@@ -122,7 +164,7 @@ export function routeAgent(ev, agents, layout, stationActive, sparks) {
   agent.state = 'walk';
   stationActive[stationId] = performance.now();
   const st = layout.stations[stationId];
-  burstAt(sparks, st.glowX, st.glowY, agent.stationColor, 14, layout);
+  burstAt(sparks, st.glowX, st.glowY, agent.stationColor, 10, layout);
 }
 
 export function spawnFromInitEvent(ev, agents, layout, stationActive) {
@@ -196,7 +238,7 @@ export function updateAgents(agents, layout, ts, dt, sparks) {
       agent.state = 'stroll';
     }
 
-    if (sparks && agent.state === 'work' && realNow - agent.lastEventAt < 2600 && Math.random() < dt * 16) {
+    if (sparks && agent.state === 'work' && realNow - agent.lastEventAt < 2600 && Math.random() < dt * 14) {
       const stationId = agent.station || agent.targetStation;
       const st = stationId ? layout.stations[stationId] : null;
       if (st) {
@@ -217,275 +259,426 @@ export function drawAgents(c, agents, layout, ts) {
   for (const agent of order) drawAgent(c, agent, layout, ts);
 }
 
+// ---------------------------------------------------------------------------
+// Character drawing — real people, crisp vector, distinct silhouettes
+// ---------------------------------------------------------------------------
+
 function drawAgent(c, a, L, ts) {
   const s = L.cs;
   const realNow = Date.now();
   const stale = realNow - a.lastEventAt;
   const stationId = a.state === 'walk' ? a.targetStation : a.station;
   const meta = STATION_META[stationId] || STATION_META.code;
-  const charged = a.state === 'work' || a.state === 'walk';
-  const walking = a.state === 'walk' || a.state === 'stroll';
   const working = a.state === 'work';
+  const walking = a.state === 'walk' || a.state === 'stroll';
   const dozing = a.state === 'doze';
 
   let bob = 0;
-  if (walking) bob = -Math.abs(Math.sin(a.walkPhase)) * 3.6 * s;
-  else if (working) bob = Math.sin(ts / 180 + a.phase) * 1.4 * s;
-  else bob = Math.sin(ts / 900 + a.phase) * 1.4 * s;
+  if (walking) bob = -Math.abs(Math.sin(a.walkPhase)) * 3.2 * s;
+  else if (working) bob = Math.sin(ts / 200 + a.phase) * 1.2 * s;
+  else bob = Math.sin(ts / 950 + a.phase) * 1.2 * s;
 
   const cx = a.x;
   const footY = a.y;
   const ground = footY + bob;
   const swing = walking ? Math.sin(a.walkPhase) : 0;
+  const dir = a.dir || 1;
 
   const arch = a.classId ?? 0;
   const skin = a.skin || '#e9bd98';
+  const skinShade = shade(skin, -26);
   const hair = a.hair || '#3a2519';
-  const cloak = `hsl(${a.hue} 44% 40%)`;
-  const cloakLight = `hsl(${a.hue} 50% 54%)`;
-  const cloakDark = `hsl(${a.hue} 42% 25%)`;
-  const outline = 'rgba(22, 13, 8, 0.9)';
-  const gold = '#e2b45c';
+  const cloth = a.cloth || CLOTHES[0];
+  const clothDark = shade(cloth, -30);
+  const clothLight = shade(cloth, 18);
+  const pants = a.pants || PANTS[0];
+  const boot = a.boot || BOOTS[0];
+  const hairStyle = arch === 3 ? 1 : (a.hairStyle ?? 0); // Scribes always wear the bun base
 
-  const torsoTop = ground - 38 * s;
-  const torsoBottom = torsoTop + 25 * s;
-  const torsoMid = torsoTop + 12.5 * s;
+  // --- skeleton (~2.5 heads tall) ---
   const headR = 12.5 * s;
+  const torsoH = 25 * s;
+  const torsoTop = ground - 38 * s;
+  const torsoBottom = torsoTop + torsoH;
+  const torsoMid = torsoTop + 12.5 * s;
   const headY = torsoTop - 8.5 * s;
   const shoulderY = torsoTop + 4 * s;
+  const torsoHalfW = 15 * s;
 
   // ground shadow
   c.save();
-  c.fillStyle = 'rgba(0,0,0,0.34)';
+  c.fillStyle = 'rgba(0,0,0,0.30)';
   c.beginPath();
-  c.ellipse(cx, footY + 2 * s, 19 * s, 5.4 * s, 0, 0, TAU);
+  c.ellipse(cx, footY + 2 * s, 17 * s, 4.6 * s, 0, 0, TAU);
   c.fill();
   c.restore();
 
-  // recent-activity aura
-  if (stale < 5000 && !dozing) {
+  // --- backpack peeking behind the shoulders (Scout silhouette) ---
+  if (arch === 2) {
     c.save();
-    c.globalCompositeOperation = 'lighter';
-    const glow = c.createRadialGradient(cx, torsoMid, 4 * s, cx, torsoMid, 52 * s);
-    glow.addColorStop(0, rgba(meta.color, 0.22));
-    glow.addColorStop(1, rgba(meta.color, 0));
-    c.fillStyle = glow;
-    c.beginPath();
-    c.arc(cx, torsoMid, 52 * s, 0, TAU);
-    c.fill();
+    c.fillStyle = shade(cloth, -46);
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1.2 * s;
+    for (const side of [-1, 1]) {
+      rr(c, cx + side * (torsoHalfW - 2 * s) - (side < 0 ? 6 * s : 0), torsoTop + 3 * s, 6 * s, 16 * s, 3 * s);
+      c.fill();
+      c.stroke();
+    }
     c.restore();
   }
 
-  // cape behind body
-  const sway = walking ? Math.sin(a.walkPhase) * 2.2 * s : Math.sin(ts / 1000 + a.phase) * 0.9 * s;
+  // --- legs (pants) ---
   c.save();
-  c.beginPath();
-  c.moveTo(cx - 13 * s, torsoTop + 3 * s);
-  c.quadraticCurveTo(cx - 20 * s, torsoTop + 14 * s, cx - 17 * s + sway, ground - 8 * s);
-  c.quadraticCurveTo(cx - 5 * s + sway, ground - 4.5 * s, cx + sway * 1.4, ground - 6.5 * s);
-  c.quadraticCurveTo(cx + 6 * s + sway, ground - 4.5 * s, cx + 17 * s + sway, ground - 8 * s);
-  c.quadraticCurveTo(cx + 20 * s, torsoTop + 14 * s, cx + 13 * s, torsoTop + 3 * s);
-  c.closePath();
-  c.fillStyle = cloakDark;
-  c.fill();
-  c.strokeStyle = outline;
-  c.lineWidth = 1.4 * s;
-  c.stroke();
-  c.restore();
-
-  // legs
-  c.fillStyle = '#3a2c24';
-  rr(c, cx - 8.5 * s + swing * 2 * s, torsoBottom - 2 * s, 6.4 * s, 10 * s, 2 * s);
-  c.fill();
-  rr(c, cx + 2.1 * s - swing * 2 * s, torsoBottom - 2 * s, 6.4 * s, 10 * s, 2 * s);
-  c.fill();
-
-  // boots
-  const drawBoot = (bx, by) => {
-    rr(c, bx, by, 10 * s, 7 * s, 2.6 * s);
-    c.fillStyle = '#4a2c18';
-    c.fill();
-    c.strokeStyle = outline;
-    c.lineWidth = 1.2 * s;
-    c.stroke();
-    c.fillStyle = 'rgba(255,205,130,0.16)';
-    rr(c, bx + 1.6 * s, by + 1.2 * s, 5.6 * s, 1.6 * s, 0.8 * s);
-    c.fill();
-    c.fillStyle = '#24140b';
-    c.fillRect(bx + 0.5 * s, by + 6.2 * s, 9 * s, 1.2 * s);
-  };
-  drawBoot(cx - 11.5 * s + swing * 3.2 * s, ground - 6.5 * s - Math.max(0, swing) * 0.8 * s);
-  drawBoot(cx + 1.5 * s - swing * 3.2 * s, ground - 6.5 * s - Math.max(0, -swing) * 0.8 * s);
-
-  // tunic body
-  const tunicGrad = c.createLinearGradient(cx, torsoTop, cx, torsoBottom);
-  tunicGrad.addColorStop(0, '#80603f');
-  tunicGrad.addColorStop(0.55, '#62462e');
-  tunicGrad.addColorStop(1, '#493121');
-  rr(c, cx - 15 * s, torsoTop, 30 * s, 25 * s, 6 * s);
-  c.fillStyle = tunicGrad;
-  c.fill();
-  c.strokeStyle = outline;
-  c.lineWidth = 1.4 * s;
-  c.stroke();
-
-  // hem trim
-  c.save();
-  rr(c, cx - 15 * s, torsoTop, 30 * s, 25 * s, 6 * s);
-  c.clip();
-  c.fillStyle = 'rgba(226,180,92,0.35)';
-  c.fillRect(cx - 15 * s, torsoBottom - 3 * s, 30 * s, 1.5 * s);
-  c.restore();
-
-  // belt + gold buckle
-  const beltY = torsoBottom - 7 * s;
-  rr(c, cx - 15.2 * s, beltY, 30.4 * s, 4.4 * s, 1.6 * s);
-  c.fillStyle = '#332014';
-  c.fill();
-  c.strokeStyle = outline;
+  c.fillStyle = pants;
+  c.strokeStyle = OUTLINE;
   c.lineWidth = 1.1 * s;
-  c.stroke();
-  rr(c, cx - 3.1 * s, beltY - 0.6 * s, 6.2 * s, 5.6 * s, 1.4 * s);
-  c.fillStyle = gold;
+  rr(c, cx - 8.5 * s + swing * 2 * s, torsoBottom - 2 * s, 6.4 * s, 11 * s, 2.4 * s);
   c.fill();
-  c.strokeStyle = '#6b4a1d';
-  c.lineWidth = 1 * s;
   c.stroke();
-  c.fillStyle = '#332014';
-  c.beginPath();
-  c.arc(cx, beltY + 2.2 * s, 1.2 * s, 0, TAU);
+  rr(c, cx + 2.1 * s - swing * 2 * s, torsoBottom - 2 * s, 6.4 * s, 11 * s, 2.4 * s);
   c.fill();
+  c.stroke();
+  c.restore();
 
-  // shoulder mantle
-  c.save();
-  c.beginPath();
-  c.moveTo(cx - 15 * s, torsoTop + 2 * s);
-  c.quadraticCurveTo(cx - 8 * s, torsoTop - 1.5 * s, cx, torsoTop + 3 * s);
-  c.quadraticCurveTo(cx + 8 * s, torsoTop - 1.5 * s, cx + 15 * s, torsoTop + 2 * s);
-  c.quadraticCurveTo(cx + 12 * s, torsoTop + 8.5 * s, cx, torsoTop + 7 * s);
-  c.quadraticCurveTo(cx - 12 * s, torsoTop + 8.5 * s, cx - 15 * s, torsoTop + 2 * s);
-  c.closePath();
-  c.fillStyle = cloak;
+  // --- boots ---
+  const drawBoot = (bx, by) => {
+    rr(c, bx, by, 10 * s, 6.5 * s, 2.4 * s);
+    c.fillStyle = boot;
+    c.fill();
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1.1 * s;
+    c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.10)';
+    rr(c, bx + 1.6 * s, by + 1.2 * s, 5.4 * s, 1.5 * s, 0.8 * s);
+    c.fill();
+    c.fillStyle = shade(boot, -22);
+    c.fillRect(bx + 0.5 * s, by + 5.6 * s, 9 * s, 1.1 * s);
+  };
+  drawBoot(cx - 11.5 * s + swing * 3.2 * s, ground - 6 * s - Math.max(0, swing) * 0.8 * s);
+  drawBoot(cx + 1.5 * s - swing * 3.2 * s, ground - 6 * s - Math.max(0, -swing) * 0.8 * s);
+
+  // --- torso: base shirt/sweater, then the archetype layer on top ---
+  const torsoPath = () => {
+    rr(c, cx - torsoHalfW, torsoTop, torsoHalfW * 2, torsoH, 6 * s);
+  };
+  const torsoGrad = c.createLinearGradient(cx, torsoTop, cx, torsoBottom);
+  torsoGrad.addColorStop(0, clothLight);
+  torsoGrad.addColorStop(0.5, cloth);
+  torsoGrad.addColorStop(1, clothDark);
+
+  if (arch === 3) {
+    // Scribe: collared shirt base (apron drawn over it below)
+    torsoGrad.addColorStop(0, '#e8e2d2');
+    torsoGrad.addColorStop(1, '#c9c2b0');
+  }
+  torsoPath();
+  c.fillStyle = torsoGrad;
   c.fill();
-  c.strokeStyle = outline;
+  c.strokeStyle = OUTLINE;
   c.lineWidth = 1.3 * s;
   c.stroke();
-  c.restore();
-  c.fillStyle = gold;
-  c.beginPath();
-  c.arc(cx, torsoTop + 6.4 * s, 2.1 * s, 0, TAU);
-  c.fill();
-  c.strokeStyle = '#6b4a1d';
-  c.lineWidth = 0.8 * s;
-  c.stroke();
 
-  // chest sigil — gems glow in the active station's color
-  const sigY = torsoTop + 12.7 * s;
-  if (charged) {
+  if (arch === 0) {
+    // Scholar: open cardigan — shirt strip down the middle + edge lines
     c.save();
-    c.globalCompositeOperation = 'lighter';
-    const sg = c.createRadialGradient(cx, sigY, 0, cx, sigY, 12 * s);
-    sg.addColorStop(0, rgba(meta.color, 0.45));
-    sg.addColorStop(1, rgba(meta.color, 0));
-    c.fillStyle = sg;
+    torsoPath();
+    c.clip();
+    c.fillStyle = '#e6ddc8';
+    c.fillRect(cx - 3.5 * s, torsoTop, 7 * s, torsoH);
+    c.strokeStyle = clothDark;
+    c.lineWidth = 1.2 * s;
     c.beginPath();
-    c.arc(cx, sigY, 12 * s, 0, TAU);
+    c.moveTo(cx - 4.5 * s, torsoTop + 1 * s);
+    c.lineTo(cx - 4.5 * s, torsoBottom);
+    c.moveTo(cx + 4.5 * s, torsoTop + 1 * s);
+    c.lineTo(cx + 4.5 * s, torsoBottom);
+    c.stroke();
+    c.restore();
+    // V-neck
+    c.strokeStyle = '#c9bfa8';
+    c.lineWidth = 1.4 * s;
+    c.beginPath();
+    c.moveTo(cx - 5 * s, torsoTop + 1.5 * s);
+    c.lineTo(cx, torsoTop + 6 * s);
+    c.lineTo(cx + 5 * s, torsoTop + 1.5 * s);
+    c.stroke();
+  } else if (arch === 1) {
+    // Artificer: utility vest over a tee — side panels + pockets
+    c.save();
+    torsoPath();
+    c.clip();
+    c.fillStyle = shade(a.hat || cloth, -10);
+    c.fillRect(cx - torsoHalfW, torsoTop, 8 * s, torsoH);
+    c.fillRect(cx + torsoHalfW - 8 * s, torsoTop, 8 * s, torsoH);
+    c.fillStyle = 'rgba(0,0,0,0.22)';
+    rr(c, cx - torsoHalfW + 1.5 * s, torsoMid + 2 * s, 5.5 * s, 4.5 * s, 1 * s);
+    c.fill();
+    rr(c, cx + torsoHalfW - 7 * s, torsoMid + 2 * s, 5.5 * s, 4.5 * s, 1 * s);
     c.fill();
     c.restore();
+    // tee collar
+    c.strokeStyle = 'rgba(0,0,0,0.25)';
+    c.lineWidth = 1.3 * s;
+    c.beginPath();
+    c.arc(cx, torsoTop + 2.5 * s, 4.5 * s, 0.15 * Math.PI, 0.85 * Math.PI);
+    c.stroke();
+  } else if (arch === 2) {
+    // Scout: chest straps for the backpack
+    c.strokeStyle = shade(cloth, -50);
+    c.lineWidth = 2.2 * s;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(cx - 8 * s, torsoTop + 2 * s);
+    c.lineTo(cx - 4 * s, torsoMid + 6 * s);
+    c.moveTo(cx + 8 * s, torsoTop + 2 * s);
+    c.lineTo(cx + 4 * s, torsoMid + 6 * s);
+    c.stroke();
+    // sternum strap
+    c.lineWidth = 1.4 * s;
+    c.beginPath();
+    c.moveTo(cx - 5.5 * s, torsoMid + 1 * s);
+    c.lineTo(cx + 5.5 * s, torsoMid + 1 * s);
+    c.stroke();
+  } else {
+    // Scribe: canvas apron — A-line panel over the shirt
+    c.save();
+    c.beginPath();
+    c.moveTo(cx - 8 * s, torsoTop + 5 * s);
+    c.lineTo(cx + 8 * s, torsoTop + 5 * s);
+    c.lineTo(cx + 13 * s, torsoBottom + 5 * s);
+    c.quadraticCurveTo(cx, torsoBottom + 8 * s, cx - 13 * s, torsoBottom + 5 * s);
+    c.closePath();
+    c.fillStyle = '#d8c9a8';
+    c.fill();
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1.2 * s;
+    c.stroke();
+    // neck strap + waist tie
+    c.strokeStyle = '#b3a180';
+    c.lineWidth = 1.4 * s;
+    c.beginPath();
+    c.moveTo(cx - 6 * s, torsoTop + 5 * s);
+    c.lineTo(cx - 2.5 * s, torsoTop - 1 * s);
+    c.moveTo(cx + 6 * s, torsoTop + 5 * s);
+    c.lineTo(cx + 2.5 * s, torsoTop - 1 * s);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(cx - 12 * s, torsoMid + 4 * s);
+    c.lineTo(cx + 12 * s, torsoMid + 4 * s);
+    c.stroke();
+    // apron pocket
+    c.strokeStyle = 'rgba(0,0,0,0.18)';
+    c.lineWidth = 1 * s;
+    rr(c, cx - 5 * s, torsoMid + 7 * s, 10 * s, 7 * s, 1.5 * s);
+    c.stroke();
+    c.restore();
   }
-  c.save();
-  c.translate(cx, sigY);
-  c.rotate(Math.PI / 4);
-  c.fillStyle = charged ? meta.color : '#7d6a52';
-  rr(c, -2.6 * s, -2.6 * s, 5.2 * s, 5.2 * s, 0.8 * s);
-  c.fill();
-  c.strokeStyle = gold;
-  c.lineWidth = 1.1 * s;
-  c.stroke();
-  c.restore();
 
-  // arms + hands
-  const armSwing = walking ? swing * 2.3 * s : working ? Math.sin(ts / 160 + a.phase) * 1.1 * s : Math.sin(ts / 900 + a.phase) * 0.4 * s;
-  for (const side of [-1, 1]) {
+  // belt (hidden under the apron for Scribes)
+  if (arch !== 3) {
+    const beltY = torsoBottom - 6 * s;
+    rr(c, cx - torsoHalfW - 0.2 * s, beltY, torsoHalfW * 2 + 0.4 * s, 4 * s, 1.5 * s);
+    c.fillStyle = '#332a20';
+    c.fill();
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1 * s;
+    c.stroke();
+    rr(c, cx - 2.6 * s, beltY - 0.4 * s, 5.2 * s, 4.8 * s, 1.2 * s);
+    c.fillStyle = '#8a7a55';
+    c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.4)';
+    c.lineWidth = 0.8 * s;
+    c.stroke();
+  }
+
+  // scarf (a light garnish on ~1/8 of adventurers)
+  if (a.wearsScarf) {
+    c.save();
+    c.fillStyle = a.scarfColor;
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1.1 * s;
+    rr(c, cx - 10 * s, shoulderY - 1.5 * s, 20 * s, 5.5 * s, 2.8 * s);
+    c.fill();
+    c.stroke();
+    // short hanging end
+    c.beginPath();
+    c.moveTo(cx + dir * 5 * s, shoulderY + 3.5 * s);
+    c.lineTo(cx + dir * 9.5 * s, shoulderY + 4 * s);
+    c.lineTo(cx + dir * 8.5 * s, shoulderY + 13 * s);
+    c.lineTo(cx + dir * 4.5 * s, shoulderY + 12.5 * s);
+    c.closePath();
+    c.fillStyle = shade(a.scarfColor, -18);
+    c.fill();
+    c.stroke();
+    c.restore();
+  }
+
+  // --- arms: far arm behind, near arm in front; hands are skin ---
+  const armSwing = walking ? swing * 2.3 * s : working ? Math.sin(ts / 170 + a.phase) * 1.1 * s : Math.sin(ts / 950 + a.phase) * 0.4 * s;
+  const drawArm = (side, far) => {
     const sx = cx + side * 12.8 * s;
     const sy = shoulderY + 1.5 * s;
-    const hx = cx + side * 18.2 * s + (working ? a.dir * 1.5 * s : 0);
-    const hy = sy + 14 * s - side * armSwing;
-    c.strokeStyle = outline;
-    c.lineWidth = 7.4 * s;
+    let hx = cx + side * 18.2 * s;
+    let hy = sy + 13.5 * s - side * armSwing;
+    if (working && side === dir) {
+      // near hand lifts to chest height to hold the prop
+      hx = cx + dir * 13.5 * s;
+      hy = shoulderY + 9.5 * s;
+    }
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 7 * s;
     c.lineCap = 'round';
     c.beginPath();
     c.moveTo(sx, sy);
     c.lineTo(hx, hy);
     c.stroke();
-    c.strokeStyle = cloak;
-    c.lineWidth = 5.2 * s;
+    c.strokeStyle = far ? clothDark : cloth;
+    c.lineWidth = 4.8 * s;
     c.beginPath();
     c.moveTo(sx, sy);
     c.lineTo(hx, hy);
     c.stroke();
+    // cuff
+    c.fillStyle = clothDark;
+    c.beginPath();
+    c.arc(hx, hy, 3.4 * s, 0, TAU);
+    c.fill();
+    // hand
     c.fillStyle = skin;
     c.beginPath();
-    c.arc(hx, hy, 3.1 * s, 0, TAU);
+    c.arc(hx, hy, 2.9 * s, 0, TAU);
     c.fill();
-    c.strokeStyle = outline;
+    c.strokeStyle = OUTLINE;
     c.lineWidth = 0.9 * s;
     c.stroke();
+    return { hx, hy };
+  };
+  // far arm first (behind the torso edge), then near arm
+  const farHand = drawArm(-dir, true);
+  // (torso was already filled above; the far arm overlaps its edge for depth)
+
+  // --- held prop in the near hand ---
+  const nearHand = drawArm(dir, false);
+  if (working || walking) {
+    drawProp(c, arch, nearHand.hx, nearHand.hy, s, dir, meta.color, working, ts, a);
   }
 
-  // ranger hood sits behind the head
-  if (arch === 2) {
-    c.beginPath();
-    c.ellipse(cx, headY - 1 * s, 15.6 * s, 16.2 * s, 0, 0, TAU);
-    c.fillStyle = cloak;
-    c.fill();
-    c.strokeStyle = outline;
-    c.lineWidth = 1.4 * s;
-    c.stroke();
-  }
-
+  // --- head ---
   // ears
   for (const side of [-1, 1]) {
     c.fillStyle = skin;
     c.beginPath();
     c.arc(cx + side * headR * 0.95, headY + 1.8 * s, 3 * s, 0, TAU);
     c.fill();
-    c.strokeStyle = outline;
+    c.strokeStyle = OUTLINE;
     c.lineWidth = 1.1 * s;
     c.stroke();
   }
-
   // face
   c.beginPath();
   c.arc(cx, headY, headR, 0, TAU);
   c.fillStyle = skin;
   c.fill();
-  c.strokeStyle = outline;
+  c.strokeStyle = OUTLINE;
   c.lineWidth = 1.4 * s;
   c.stroke();
 
-  // hair fringe (clipped to the face)
+  // long hair side panels (behind the face edges, drawn now so the face sits on top)
+  if (hairStyle === 2) {
+    c.save();
+    c.fillStyle = hair;
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1.1 * s;
+    for (const side of [-1, 1]) {
+      rr(c, cx + side * (headR - 2.5 * s) - (side < 0 ? 4.5 * s : 0), headY - 2 * s, 4.5 * s, headR + 10 * s, 2.2 * s);
+      c.fill();
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  // hair (clipped to the skull)
   c.save();
   c.beginPath();
   c.arc(cx, headY, headR - 0.4 * s, 0, TAU);
   c.clip();
   c.fillStyle = hair;
-  c.beginPath();
-  c.moveTo(cx - headR, headY - 1.6 * s);
-  c.quadraticCurveTo(cx - 7.5 * s, headY - 6.8 * s, cx - 4.2 * s, headY - 3.8 * s);
-  c.quadraticCurveTo(cx - 1 * s, headY - 2.2 * s, cx + 0.6 * s, headY - 5.2 * s);
-  c.quadraticCurveTo(cx + 3.6 * s, headY - 2.6 * s, cx + headR, headY - 3.4 * s);
-  c.lineTo(cx + headR, headY - headR - 2 * s);
-  c.lineTo(cx - headR, headY - headR - 2 * s);
-  c.closePath();
-  c.fill();
+  if (hairStyle === 3) {
+    // spiky crop
+    c.beginPath();
+    c.moveTo(cx - headR, headY - 1 * s);
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6;
+      const px = cx - headR + t * headR * 2;
+      const py = headY - (i % 2 ? 8.5 : 4.5) * s;
+      c.lineTo(px, py);
+    }
+    c.lineTo(cx + headR, headY - headR - 2 * s);
+    c.lineTo(cx - headR, headY - headR - 2 * s);
+    c.closePath();
+    c.fill();
+  } else if (hairStyle === 4) {
+    // side part — swept fringe
+    c.beginPath();
+    c.moveTo(cx - headR, headY - 2 * s);
+    c.quadraticCurveTo(cx - headR * 0.4, headY - 9 * s, cx + dir * 2 * s, headY - 6.5 * s);
+    c.quadraticCurveTo(cx + headR * 0.6, headY - 4.5 * s, cx + headR, headY - 5 * s);
+    c.lineTo(cx + headR, headY - headR - 2 * s);
+    c.lineTo(cx - headR, headY - headR - 2 * s);
+    c.closePath();
+    c.fill();
+  } else {
+    // neat crop (styles 0, 1 and the Scribe bun base)
+    c.beginPath();
+    c.moveTo(cx - headR, headY - 1.6 * s);
+    c.quadraticCurveTo(cx - 7.5 * s, headY - 6.8 * s, cx - 4.2 * s, headY - 3.8 * s);
+    c.quadraticCurveTo(cx - 1 * s, headY - 2.2 * s, cx + 0.6 * s, headY - 5.2 * s);
+    c.quadraticCurveTo(cx + 3.6 * s, headY - 2.6 * s, cx + headR, headY - 3.4 * s);
+    c.lineTo(cx + headR, headY - headR - 2 * s);
+    c.lineTo(cx - headR, headY - headR - 2 * s);
+    c.closePath();
+    c.fill();
+  }
   c.restore();
 
+  // curly top clusters (style 1) sit above the clip
+  if (hairStyle === 1) {
+    c.save();
+    c.fillStyle = hair;
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1 * s;
+    for (const [dx, dy, r] of [[-7, -9, 4.6], [-1, -11.5, 5], [5.5, -9.5, 4.4], [9.5, -5.5, 3.6]]) {
+      c.beginPath();
+      c.arc(cx + dx * s, headY + dy * s, r * s, 0, TAU);
+      c.fill();
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  // Scribe bun on top
+  if (arch === 3) {
+    c.save();
+    c.fillStyle = hair;
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1.2 * s;
+    c.beginPath();
+    c.arc(cx - dir * 2 * s, headY - headR - 2.5 * s, 5.5 * s, 0, TAU);
+    c.fill();
+    c.stroke();
+    c.strokeStyle = shade(hair, 30);
+    c.lineWidth = 1.2 * s;
+    c.beginPath();
+    c.arc(cx - dir * 2 * s, headY - headR - 2.5 * s, 5.5 * s, -0.6, 1.4);
+    c.stroke();
+    c.restore();
+  }
+
   // cheeks
-  c.fillStyle = 'rgba(214,105,105,0.28)';
+  c.fillStyle = 'rgba(214,105,105,0.24)';
   for (const side of [-1, 1]) {
     c.beginPath();
-    c.arc(cx + side * 7.2 * s, headY + 4.8 * s, 2.4 * s, 0, TAU);
+    c.arc(cx + side * 7.2 * s, headY + 4.8 * s, 2.3 * s, 0, TAU);
     c.fill();
   }
 
@@ -505,7 +698,7 @@ function drawAgent(c, a, L, ts) {
   } else {
     const blink = ts > a.blinkAt && ts < a.blinkAt + 130;
     if (ts > a.blinkAt + 130) a.blinkAt = ts + 2200 + Math.random() * 3800;
-    let lookX = a.dir * 0.8 * s;
+    let lookX = dir * 0.8 * s;
     let lookY = 0;
     if (working && stationId && L.stations[stationId]) {
       const st = L.stations[stationId];
@@ -542,12 +735,12 @@ function drawAgent(c, a, L, ts) {
   }
 
   // nose + mouth
-  c.fillStyle = 'rgba(120,70,45,0.32)';
+  c.fillStyle = 'rgba(120,70,45,0.30)';
   c.beginPath();
   c.arc(cx, headY + 3.6 * s, 0.9 * s, 0, TAU);
   c.fill();
   if (dozing) {
-    c.fillStyle = 'rgba(90,48,32,0.55)';
+    c.fillStyle = 'rgba(90,48,32,0.5)';
     c.beginPath();
     c.ellipse(cx, headY + 7.2 * s, 1.5 * s, 1 * s, 0, 0, TAU);
     c.fill();
@@ -560,166 +753,70 @@ function drawAgent(c, a, L, ts) {
     c.stroke();
   }
 
-  // class headgear
+  // --- archetype headgear / signature ---
   if (arch === 0) {
-    // mage pointed hat
-    const hatBaseY = headY - 8.2 * s;
-    const tipX = cx + 1.8 * s + Math.sin(ts / 1200 + a.phase) * 0.5 * s;
-    c.beginPath();
-    c.moveTo(cx - 12.5 * s, hatBaseY);
-    c.quadraticCurveTo(cx - 8 * s, headY - 27 * s, tipX, headY - 31.5 * s);
-    c.quadraticCurveTo(cx + 3 * s, headY - 24 * s, cx + 12.5 * s, hatBaseY);
-    c.closePath();
-    const hg = c.createLinearGradient(cx, headY - 32 * s, cx, hatBaseY);
-    hg.addColorStop(0, cloakLight);
-    hg.addColorStop(0.55, cloak);
-    hg.addColorStop(1, cloakDark);
-    c.fillStyle = hg;
-    c.fill();
-    c.strokeStyle = outline;
-    c.lineWidth = 1.4 * s;
-    c.stroke();
-    rr(c, cx - 11 * s, hatBaseY - 4.2 * s, 22 * s, 3.6 * s, 1.4 * s);
-    c.fillStyle = gold;
-    c.fill();
-    c.strokeStyle = '#6b4a1d';
-    c.lineWidth = 0.9 * s;
-    c.stroke();
-    // star emblem
+    // Scholar: round glasses
     c.save();
-    c.translate(cx, hatBaseY - 11 * s);
-    c.fillStyle = gold;
-    c.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const rad = i % 2 ? 1.3 * s : 3.2 * s;
-      const ang = (i * Math.PI) / 4 - Math.PI / 2;
-      if (i === 0) c.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-      else c.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-    }
-    c.closePath();
-    c.fill();
-    c.restore();
-    // brim
-    c.beginPath();
-    c.ellipse(cx, hatBaseY + 0.4 * s, 18.5 * s, 4.3 * s, 0, 0, TAU);
-    c.fillStyle = cloakDark;
-    c.fill();
-    c.strokeStyle = outline;
+    c.strokeStyle = '#2a2622';
     c.lineWidth = 1.3 * s;
-    c.stroke();
-  } else if (arch === 1) {
-    // knight helmet with crest
-    c.beginPath();
-    c.moveTo(cx - 1 * s, headY - headR - 0.5 * s);
-    c.quadraticCurveTo(cx - 8 * s, headY - headR - 13 * s, cx + 10 * s, headY - headR - 10 * s);
-    c.quadraticCurveTo(cx + 5 * s, headY - headR - 4 * s, cx + 2.5 * s, headY - headR + 1 * s);
-    c.closePath();
-    const pg = c.createLinearGradient(cx - 2 * s, headY - headR - 12 * s, cx + 9 * s, headY - headR - 5 * s);
-    pg.addColorStop(0, cloakLight);
-    pg.addColorStop(1, cloak);
-    c.fillStyle = pg;
-    c.fill();
-    c.strokeStyle = outline;
-    c.lineWidth = 1.2 * s;
-    c.stroke();
-
-    const helmR = headR + 1.8 * s;
-    c.beginPath();
-    c.arc(cx, headY, helmR, Math.PI, TAU);
-    c.lineTo(cx + helmR, headY + 1.6 * s);
-    c.lineTo(cx - helmR, headY + 1.6 * s);
-    c.closePath();
-    const steel = c.createLinearGradient(cx - helmR, headY - helmR, cx + helmR, headY);
-    steel.addColorStop(0, '#d7dee8');
-    steel.addColorStop(0.5, '#94a3b8');
-    steel.addColorStop(1, '#475569');
-    c.fillStyle = steel;
-    c.fill();
-    c.strokeStyle = outline;
-    c.lineWidth = 1.4 * s;
-    c.stroke();
-
-    rr(c, cx - helmR, headY - 1.4 * s, helmR * 2, 4.2 * s, 1.8 * s);
-    c.fillStyle = '#c99a4e';
-    c.fill();
-    c.strokeStyle = '#5e421a';
-    c.lineWidth = 1 * s;
-    c.stroke();
-    c.strokeStyle = 'rgba(255,255,255,0.25)';
-    c.lineWidth = 1.1 * s;
-    c.beginPath();
-    c.moveTo(cx, headY - helmR + 1 * s);
-    c.lineTo(cx, headY - 1.5 * s);
-    c.stroke();
-    for (const side of [-1, 1]) {
-      const gx = side < 0 ? cx - helmR : cx + helmR - 3.6 * s;
-      rr(c, gx, headY + 1.6 * s, 3.6 * s, 7.2 * s, 1.5 * s);
-      c.fillStyle = '#7b8798';
+    c.fillStyle = 'rgba(200,225,255,0.10)';
+    for (const ex of [eyeX1, eyeX2]) {
+      c.beginPath();
+      c.arc(ex, eyeY, 4.4 * s, 0, TAU);
       c.fill();
-      c.strokeStyle = outline;
-      c.lineWidth = 1 * s;
       c.stroke();
     }
-    rr(c, cx - 1.6 * s, headY + 1.2 * s, 3.2 * s, 7.4 * s, 1.4 * s);
-    c.fillStyle = '#7b8798';
-    c.fill();
-    c.strokeStyle = outline;
-    c.lineWidth = 1 * s;
-    c.stroke();
-  } else if (arch === 2) {
-    // ranger hood rim
-    c.save();
-    c.strokeStyle = outline;
-    c.lineWidth = 5.6 * s;
-    c.lineCap = 'round';
     c.beginPath();
-    c.arc(cx, headY - 0.6 * s, headR + 2 * s, Math.PI * 1.06, Math.PI * 1.94);
+    c.moveTo(eyeX1 + 4.4 * s, eyeY);
+    c.lineTo(eyeX2 - 4.4 * s, eyeY);
     c.stroke();
-    c.strokeStyle = cloakLight;
-    c.lineWidth = 3.4 * s;
     c.beginPath();
-    c.arc(cx, headY - 0.6 * s, headR + 2 * s, Math.PI * 1.06, Math.PI * 1.94);
+    c.moveTo(eyeX1 - 4.4 * s, eyeY);
+    c.lineTo(cx - headR + 1 * s, eyeY - 1 * s);
+    c.moveTo(eyeX2 + 4.4 * s, eyeY);
+    c.lineTo(cx + headR - 1 * s, eyeY - 1 * s);
     c.stroke();
     c.restore();
-  } else {
-    // scholar cap with feather
-    c.beginPath();
-    c.ellipse(cx - 0.8 * s, headY - headR + 3.6 * s, 14.2 * s, 8.6 * s, -0.1, 0, TAU);
-    const cg = c.createLinearGradient(cx, headY - headR - 7 * s, cx, headY - headR + 11 * s);
-    cg.addColorStop(0, cloakLight);
-    cg.addColorStop(0.6, cloak);
-    cg.addColorStop(1, cloakDark);
-    c.fillStyle = cg;
-    c.fill();
-    c.strokeStyle = outline;
-    c.lineWidth = 1.4 * s;
-    c.stroke();
-    rr(c, cx - 11.6 * s, headY - 6.4 * s, 23.2 * s, 3.3 * s, 1.4 * s);
-    c.fillStyle = '#5a3a20';
-    c.fill();
-    c.strokeStyle = '#2f1d10';
-    c.lineWidth = 0.9 * s;
-    c.stroke();
-    c.fillStyle = gold;
-    c.beginPath();
-    c.arc(cx - 9 * s, headY - 4.8 * s, 1.5 * s, 0, TAU);
-    c.fill();
+  } else if (arch === 1) {
+    // Artificer: beanie with a folded brim
     c.save();
-    c.translate(cx + 9.5 * s, headY - headR + 1.8 * s);
-    c.rotate(0.55);
-    c.fillStyle = '#f4e6c8';
+    const beanie = a.hat || HATS[0];
+    c.fillStyle = beanie;
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1.3 * s;
     c.beginPath();
-    c.ellipse(0, -7 * s, 3.1 * s, 8.5 * s, 0, 0, TAU);
+    c.arc(cx, headY - 1.5 * s, headR + 1.2 * s, Math.PI, TAU);
+    c.closePath();
     c.fill();
-    c.strokeStyle = outline;
-    c.lineWidth = 1.1 * s;
     c.stroke();
-    c.strokeStyle = '#b8863b';
-    c.lineWidth = 1 * s;
+    rr(c, cx - headR - 1.2 * s, headY - 5.5 * s, (headR + 1.2 * s) * 2, 5 * s, 2.4 * s);
+    c.fillStyle = shade(beanie, 26);
+    c.fill();
+    c.stroke();
+    c.restore();
+  } else if (arch === 2) {
+    // Scout: cap with a brim facing the walking direction
+    c.save();
+    const cap = a.hat || HATS[2];
+    c.fillStyle = cap;
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1.3 * s;
     c.beginPath();
-    c.moveTo(0, 1 * s);
-    c.lineTo(0, -14 * s);
+    c.arc(cx, headY - 1.5 * s, headR + 0.8 * s, Math.PI, TAU);
+    c.closePath();
+    c.fill();
     c.stroke();
+    // brim
+    c.beginPath();
+    c.ellipse(cx + dir * headR * 0.75, headY - 3.5 * s, headR * 0.85, 3 * s, dir * 0.12, 0, TAU);
+    c.fillStyle = shade(cap, -20);
+    c.fill();
+    c.stroke();
+    // button
+    c.fillStyle = shade(cap, 30);
+    c.beginPath();
+    c.arc(cx, headY - headR - 1.2 * s, 1.6 * s, 0, TAU);
+    c.fill();
     c.restore();
   }
 
@@ -727,12 +824,12 @@ function drawAgent(c, a, L, ts) {
   if (dozing) {
     const zt = (ts / 1400 + a.phase) % 1;
     c.save();
-    c.font = `italic 700 ${Math.max(11, Math.round(13 * s))}px Palatino, Georgia, serif`;
-    c.fillStyle = `rgba(243,228,197,${0.55 * (1 - zt)})`;
+    c.font = `italic 700 ${Math.max(11, Math.round(13 * s))}px ui-sans-serif, system-ui, sans-serif`;
+    c.fillStyle = `rgba(240,230,210,${0.5 * (1 - zt)})`;
     c.fillText('z', cx + 16 * s + zt * 8 * s, headY - 10 * s - zt * 14 * s);
     if (zt > 0.3) {
-      c.font = `italic 700 ${Math.max(13, Math.round(16 * s))}px Palatino, Georgia, serif`;
-      c.fillStyle = `rgba(243,228,197,${0.44 * (1 - zt)})`;
+      c.font = `italic 700 ${Math.max(13, Math.round(16 * s))}px ui-sans-serif, system-ui, sans-serif`;
+      c.fillStyle = `rgba(240,230,210,${0.4 * (1 - zt)})`;
       c.fillText('Z', cx + 23 * s + zt * 6 * s, headY - 21 * s - zt * 11 * s);
     }
     c.restore();
@@ -751,29 +848,23 @@ function drawAgent(c, a, L, ts) {
     const bh = fontSize + 10 * s;
     const bx = Math.max(6, Math.min(L.w - bw - 6, cx - bw / 2));
     const bob2 = Math.sin(ts / 220 + a.phase) * 1.2 * s;
-    const headTop = arch === 0
-      ? headY - 31.5 * s
-      : arch === 1
-        ? headY - headR - 10 * s
-        : arch === 2
-          ? headY - headR - 5 * s
-          : headY - headR - 5 * s;
+    const headTop = headY - headR - (arch === 1 || arch === 2 ? 6 * s : arch === 3 ? 9 * s : 2 * s);
     const by = Math.min(torsoTop, headTop) - bh - 12 * s + bob2;
     c.globalAlpha = alpha;
     rr(c, bx, by, bw, bh, 7 * s);
-    c.fillStyle = 'rgba(8,12,22,0.92)';
+    c.fillStyle = 'rgba(14,18,26,0.94)';
     c.fill();
-    c.strokeStyle = rgba(meta.color, 0.85);
-    c.lineWidth = 1.4 * s;
+    c.strokeStyle = rgba(meta.color, 0.8);
+    c.lineWidth = 1.3 * s;
     c.stroke();
     c.beginPath();
     c.moveTo(cx - 5 * s, by + bh - 0.5);
     c.lineTo(cx, by + bh + 6 * s);
     c.lineTo(cx + 5 * s, by + bh - 0.5);
     c.closePath();
-    c.fillStyle = 'rgba(8,12,22,0.92)';
+    c.fillStyle = 'rgba(14,18,26,0.94)';
     c.fill();
-    c.fillStyle = '#f8f1e3';
+    c.fillStyle = '#f2ede2';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(text, bx + bw / 2, by + bh / 2 + 1);
@@ -781,8 +872,124 @@ function drawAgent(c, a, L, ts) {
   }
 }
 
+// Small held props — the RPG garnish lives here, not in spell effects.
+function drawProp(c, arch, hx, hy, s, dir, stationColor, working, ts, a) {
+  c.save();
+  c.translate(hx, hy);
+  if (working) c.rotate(dir * 0.12);
+
+  if (arch === 0) {
+    // open book
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1 * s;
+    c.fillStyle = '#7a4a32';
+    rr(c, -9 * s, -6 * s, 18 * s, 12 * s, 1.5 * s);
+    c.fill();
+    c.stroke();
+    c.fillStyle = '#f5eeda';
+    c.beginPath();
+    c.moveTo(-7.5 * s, -4.6 * s);
+    c.quadraticCurveTo(-3.8 * s, -6 * s, 0, -4.6 * s);
+    c.lineTo(0, 4.2 * s);
+    c.quadraticCurveTo(-3.8 * s, 3 * s, -7.5 * s, 4.4 * s);
+    c.closePath();
+    c.fill();
+    c.beginPath();
+    c.moveTo(7.5 * s, -4.6 * s);
+    c.quadraticCurveTo(3.8 * s, -6 * s, 0, -4.6 * s);
+    c.lineTo(0, 4.2 * s);
+    c.quadraticCurveTo(3.8 * s, 3 * s, 7.5 * s, 4.4 * s);
+    c.closePath();
+    c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.20)';
+    c.lineWidth = 0.8 * s;
+    for (const lx of [-5, -2.5, 2.5, 5]) {
+      c.beginPath();
+      c.moveTo(lx * s, -2.6 * s);
+      c.lineTo(lx * s, 2.4 * s);
+      c.stroke();
+    }
+  } else if (arch === 1) {
+    // tablet with a softly lit screen
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1 * s;
+    rr(c, -6 * s, -8.5 * s, 12 * s, 17 * s, 2 * s);
+    c.fillStyle = '#1a212c';
+    c.fill();
+    c.stroke();
+    rr(c, -4.4 * s, -7 * s, 8.8 * s, 14 * s, 1.2 * s);
+    c.fillStyle = working ? rgba(stationColor, 0.55) : 'rgba(120,150,190,0.25)';
+    c.fill();
+    if (working) {
+      c.fillStyle = 'rgba(255,255,255,0.35)';
+      c.fillRect(-3 * s, -5 * s, 6 * s, 1.2 * s);
+      c.fillRect(-3 * s, -2.4 * s, 4.4 * s, 1.2 * s);
+      c.fillRect(-3 * s, 0.2 * s, 5.2 * s, 1.2 * s);
+    }
+  } else if (arch === 2) {
+    // rolled map
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1 * s;
+    rr(c, -8 * s, -2.6 * s, 16 * s, 5.2 * s, 2.6 * s);
+    c.fillStyle = '#d9c49a';
+    c.fill();
+    c.stroke();
+    c.fillStyle = '#b3986a';
+    c.beginPath();
+    c.ellipse(8 * s, 0, 1.6 * s, 2.6 * s, 0, 0, TAU);
+    c.fill();
+    c.stroke();
+    // ribbon band
+    c.fillStyle = '#a8574f';
+    c.fillRect(-3 * s, -2.6 * s, 2.4 * s, 5.2 * s);
+  } else {
+    // clipboard + pen
+    c.strokeStyle = OUTLINE;
+    c.lineWidth = 1 * s;
+    rr(c, -5.5 * s, -7.5 * s, 11 * s, 15 * s, 1.5 * s);
+    c.fillStyle = '#b98d5e';
+    c.fill();
+    c.stroke();
+    rr(c, -4.2 * s, -5.8 * s, 8.4 * s, 12 * s, 1 * s);
+    c.fillStyle = '#f2ead6';
+    c.fill();
+    c.fillStyle = '#8a8f98';
+    rr(c, -2 * s, -8.4 * s, 4 * s, 2.4 * s, 1 * s);
+    c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.25)';
+    c.lineWidth = 0.8 * s;
+    for (const ly of [-3, 0, 3]) {
+      c.beginPath();
+      c.moveTo(-2.8 * s, ly * s);
+      c.lineTo(2.8 * s, ly * s);
+      c.stroke();
+    }
+    // pen
+    c.strokeStyle = '#3a4a5a';
+    c.lineWidth = 1.4 * s;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(4.5 * s, -4 * s);
+    c.lineTo(7 * s, 3.5 * s);
+    c.stroke();
+  }
+
+  // a soft warm pool of "work light" at the prop while working — a garnish, not a spell
+  if (working) {
+    c.globalCompositeOperation = 'lighter';
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, 15 * s);
+    g.addColorStop(0, 'rgba(255,225,170,0.16)');
+    g.addColorStop(1, 'rgba(255,225,170,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(0, 0, 15 * s, 0, TAU);
+    c.fill();
+  }
+  c.restore();
+}
+
 // ---------------------------------------------------------------------------
-// Sparks
+// Sparks — small crisp activity dots, not magic flares
 // ---------------------------------------------------------------------------
 
 export function emitSpark(sparks, x, y, color, layout) {
@@ -796,7 +1003,7 @@ export function emitSpark(sparks, x, y, color, layout) {
     vy: Math.sin(ang) * speed,
     life: 0.7 + Math.random() * 0.8,
     age: 0,
-    size: (1.4 + Math.random() * 2) * layout.u,
+    size: (1 + Math.random() * 1.4) * layout.u,
     color,
   });
 }
@@ -815,7 +1022,6 @@ export function burstAt(sparks, x, y, color, count, layout) {
 
 export function updateAndDrawSparks(c, sparks, dt) {
   c.save();
-  c.globalCompositeOperation = 'lighter';
   for (let i = sparks.length - 1; i >= 0; i--) {
     const p = sparks[i];
     p.age += dt;
@@ -829,14 +1035,18 @@ export function updateAndDrawSparks(c, sparks, dt) {
     p.vx *= 1 - 1.2 * dt;
     p.vy *= 1 - 0.6 * dt;
     const alpha = 1 - p.age / p.life;
-    const r = p.size * (1 + alpha * 0.5);
-    const g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3);
-    g.addColorStop(0, rgba(p.color, 0.85 * alpha));
-    g.addColorStop(1, rgba(p.color, 0));
-    c.fillStyle = g;
+    const r = p.size * (0.8 + alpha * 0.4);
+    c.globalAlpha = alpha * 0.9;
+    c.fillStyle = p.color;
     c.beginPath();
-    c.arc(p.x, p.y, r * 3, 0, TAU);
+    c.arc(p.x, p.y, r, 0, TAU);
+    c.fill();
+    c.globalAlpha = alpha * 0.5;
+    c.fillStyle = '#fff6e0';
+    c.beginPath();
+    c.arc(p.x, p.y, r * 0.45, 0, TAU);
     c.fill();
   }
+  c.globalAlpha = 1;
   c.restore();
 }

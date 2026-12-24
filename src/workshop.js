@@ -5,6 +5,7 @@ import {
 } from './scene.js';
 import {
   routeAgent, spawnFromInitEvent, updateAgents, drawAgents, updateAndDrawSparks,
+  burstAt, ARCHETYPE_NAMES,
 } from './agents.js';
 import { WorkshopCat } from './cat.js';
 import { Ambience } from './ambience.js';
@@ -35,7 +36,30 @@ const stationActive = {};
 let sparks = [];
 let dust = [];
 let layout = null;
+
+// --- Owl Post: silence detection per sessionID ---
+// Active ≥5min then quiet ~3min → owl event
+const sessionLastActivity = new Map(); // sessionID → timestamp of last event
+const owlTimer = new Map(); // sessionID → timeout ID
+let owlActive = false;
 let bgCanvas = null;
+
+// --- Nemesis System: rival station activity ---
+let nemesisActive = false;
+let nemesisStation = null; // { id, label, color, lastActivity }
+let nemesisTimer = null; // setTimeout ID for nemesis checks
+const NEMESIS_IDLE_TIMEOUT = 5 * 60 * 1000;  // 5 min idle → nemesis wakes
+const NEMESIS_ACTIVATION_CHANCE = 0.3;        // 30% chance to act when checking
+renderScale = 1;
+
+// --- Chronicle Replay: play back past days at 100× ---
+let replayActive = false;     // whether replay is running
+let replayDate = null;        // selected Date object (UTC midnight)
+let replayIndex = 0;          // current event index in the replay buffer
+let replayEvents = [];        // events for the selected date, sorted by ts
+let replaySpeed = 100;        // events per second (100× normal)
+let replayStartTs = 0;        // when replay started (monotonic)
+let replayTimeout = null;     // setTimeout ID for next frame
 let renderScale = 1;
 let lastTs = 0;
 let initialized = false;
@@ -244,7 +268,7 @@ function initDust() {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 54; i++) {
+  for (let i = 0; i < 36; i++) {
     dust.push({
       x: rand(),
       y: rand(),
@@ -319,12 +343,12 @@ function drawStationGlows(ts) {
     const sustain = working ? 0.22 + 0.07 * Math.sin(ts / 280 + working) : 0;
     const level = Math.max(pulse, sustain);
     if (level <= 0.01) continue;
-    const r = layout.u * (95 + 55 * level);
+    // Grounded lighting: a soft warm-tinted pool, not a magic flare.
+    const r = layout.u * (80 + 40 * level);
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(st.glowX, st.glowY, 0, st.glowX, st.glowY, r);
-    g.addColorStop(0, rgba(meta.color, 0.42 * level));
-    g.addColorStop(0.45, rgba(meta.color, 0.16 * level));
+    g.addColorStop(0, rgba(meta.color, 0.20 * level));
+    g.addColorStop(0.45, rgba(meta.color, 0.08 * level));
     g.addColorStop(1, rgba(meta.color, 0));
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -352,7 +376,7 @@ function drawDust(ts, dt) {
     const radius = p.r * (layout.u / 0.8) * 1.3;
     const col = p.warm > 0.5 ? '255,214,150' : '190,220,255';
     const g = ctx.createRadialGradient(x, y, 0, x, y, radius * 3.4);
-    g.addColorStop(0, `rgba(${col},${(0.4 * tw).toFixed(3)})`);
+    g.addColorStop(0, `rgba(${col},${(0.16 * tw).toFixed(3)})`);
     g.addColorStop(1, `rgba(${col},0)`);
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -441,6 +465,7 @@ function frame(ts) {
   updateAndDrawSparks(ctx, sparks, dt);
   drawDust(ts, dt);
   drawClock();
+  if (owlActive) drawOwl();
   updateAmbience(ts);
 }
 
@@ -550,6 +575,99 @@ function onToolEvent(ev, guild) {
     cat.onEvent(performance.now(), layout);
   }
   updateGuild(guild);
+
+  // --- Owl Post: silence detection per sessionID ---
+  const sessionID = ev.sessionID || 'local';
+  const now = performance.now();
+
+  // Update last activity for this session
+  sessionLastActivity.set(sessionID, now);
+
+  // Clear any existing owl timer for this session
+  if (owlTimer[sessionID]) {
+    clearTimeout(owlTimer[sessionID]);
+    owlTimer[sessionID] = null;
+  }
+
+  // Check if this session has been quiet for ≥3min after being active ≥5min
+  const lastActive = sessionLastActivity.get(sessionID);
+  const timeSinceLast = now - (lastActive || now);
+  const fiveMin = 5 * 60 * 1000;
+  const threeMin = 3 * 60 * 1000;
+
+  // If we just had activity, start the 5min active timer (implicitly by resetting)
+  // If 5+ min have passed with no new activity from this session, trigger owl
+  // We check: if no event from this session in 5min AND 3+ min since we last saw activity
+  if (timeSinceLast >= fiveMin && !owlActive) {
+    owlActive = true;
+    // Send owl event via WebSocket to server
+    const ws = ws; // accessible from closure
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'owl-event',
+        sessionID: sessionID,
+        message: 'Silence detected — the owl has taken flight'
+      }));
+    }
+    // Draw owl on canvas
+    drawOwl();
+    // Auto-clear after 8s
+    owlTimer[sessionID] = setTimeout(() => {
+      owlActive = false;
+      delete owlTimer[sessionID];
+    }, 8000);
+  }
+  // If activity comes in within the 5min window, reset the timer
+  else if (timeSinceLast < fiveMin) {
+    // Reset the owl — keep active state but it will re-evaluate on next check
+  }
+
+  // --- Nemesis System: check if rival station should activate ---
+  const now = performance.now();
+  const timeSinceLastNemesis = now - (nemesisStation?.lastActivity || 0);
+  
+  // If user has been idle for 5+ minutes, nemesis has a chance to wake
+  if (timeSinceLastNemesis >= NEMESIS_IDLE_TIMEOUT && !nemesisActive) {
+    // 30% chance to activate on each check
+    if (Math.random() < NEMESIS_ACTIVATION_CHANCE) {
+      nemesisActive = true;
+      nemesisStation = {
+        id: 'nemesis',
+        label: 'Shadow Lodge',
+        color: '#6b7280',
+        lastActivity: now
+      };
+      // Broadcast nemesis activation
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: 'nemesis-activate',
+          station: nemesisStation
+        }));
+      }
+      // Schedule nemesis to patrol for 30 seconds
+      if (nemesisTimer) {
+        clearTimeout(nemesisTimer);
+      }
+      nemesisTimer = setTimeout(() => {
+        nemesisActive = false;
+        nemesisStation = null;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'nemesis-deactivate' }));
+        }
+      }, 30000);
+    }
+  } else if (nemesisActive && timeSinceLastNemesis < NEMESIS_IDLE_TIMEOUT) {
+    // User has returned to activity — reset nemesis timer
+    nemesisStation.lastActivity = now;
+    // Reset the idle timeout
+    if (nemesisTimer) {
+      clearTimeout(nemesisTimer);
+    }
+    nemesisTimer = setTimeout(() => {
+      // This will be checked again on next event
+    }, NEMESIS_IDLE_TIMEOUT);
+  }
+
   toolEventsSinceVault += 1;
   if (toolEventsSinceVault >= 12) {
     toolEventsSinceVault = 0;
@@ -589,6 +707,18 @@ function connect() {
     try { msg = JSON.parse(event.data); } catch { return; }
     if (msg.type === 'init') onInit(msg);
     else if (msg.type === 'tool-event' && msg.event) onToolEvent(msg.event, msg.guild);
+    else if (msg.type === 'owl-event') {
+      // Show owl banner briefly
+      showOwlBanner(msg.message || 'The owl has taken flight');
+      // Auto-hide after 8 seconds
+      setTimeout(() => {
+        hideOwlBanner();
+      }, 8000);
+    } else if (msg.type === 'achievement-unlocked') {
+      showAchievementBanner(msg.achievement);
+    } else if (msg.type === 'weather-update') {
+      updateWeatherDisplay(msg.weather);
+    }
   });
   socket.addEventListener('close', () => {
     if (socket !== ws) return;
@@ -822,7 +952,7 @@ function setupUI() {
         return;
       }
       const sid = String(a.sessionID || 'local').replace(/^ses[_-]?/i, '');
-      const who = `${['Mage', 'Knight', 'Ranger', 'Scholar'][a.classId || 0] || 'Adventurer'} · …${sid.slice(-4)}`;
+      const who = `${ARCHETYPE_NAMES[a.classId || 0] || 'Adventurer'} · …${sid.slice(-4)}`;
       aria = `Agent ${sid.slice(-4)} — ${a.state === 'work' ? (a.tool || 'at work') : (a.state || 'idle')}`;
       let what;
       if (a.state === 'work' && a.station) {
@@ -995,9 +1125,306 @@ function setupUI() {
 
   // Update log hint header
   updateLogHint();
-}
 
-function boot() {
+  // --- Owl Post banner ---
+  const owlBanner = document.createElement('div');
+  owlBanner.id = 'owl-banner';
+  owlBanner.style.position = 'fixed';
+  owlBanner.style.top = '20px';
+  owlBanner.style.left = '50%';
+  owlBanner.style.transform = 'translateX(-50%)';
+  owlBanner.style.background = '#2c3e50';
+  owlBanner.style.color = '#ecf0f1';
+  owlBanner.style.padding = '8px 16px';
+  owlBanner.style.borderRadius = '4px';
+  owlBanner.style.fontSize = '14px';
+  owlBanner.style.zIndex = '100';
+  owlBanner.style.pointerEvents = 'none';
+  owlBanner.style.opacity = '0';
+  owlBanner.style.transition = 'opacity 0.3s';
+  document.body.appendChild(owlBanner);
+
+  function showOwlBanner(message) {
+    owlBanner.textContent = message;
+    owlBanner.style.opacity = '1';
+  }
+
+  function hideOwlBanner() {
+    owlBanner.style.opacity = '0';
+  }
+
+  // --- Achievement unlock banner ---
+  const achievementBanner = document.createElement('div');
+  achievementBanner.id = 'achievement-banner';
+  achievementBanner.style.position = 'fixed';
+  achievementBanner.style.top = '70px';
+  achievementBanner.style.left = '50%';
+  achievementBanner.style.transform = 'translateX(-50%)';
+  achievementBanner.style.background = 'linear-gradient(135deg, #f2c14e 0%, #d4a03c 100%)';
+  achievementBanner.style.color = '#1a1a1a';
+  achievementBanner.style.padding = '12px 20px';
+  achievementBanner.style.borderRadius = '6px';
+  achievementBanner.style.fontSize = '14px';
+  achievementBanner.style.fontWeight = '600';
+  achievementBanner.style.zIndex = '101';
+  achievementBanner.style.pointerEvents = 'none';
+  achievementBanner.style.opacity = '0';
+  achievementBanner.style.transition = 'opacity 0.4s ease-in-out';
+  achievementBanner.style.boxShadow = '0 4px 12px rgba(242, 193, 78, 0.4)';
+  document.body.appendChild(achievementBanner);
+
+  function showAchievementBanner(achievementName) {
+    achievementBanner.innerHTML = `🏆 Achievement Unlocked: ${achievementName}`;
+    achievementBanner.style.opacity = '1';
+    setTimeout(() => {
+      achievementBanner.style.opacity = '0';
+    }, 5000);
+  }
+
+  // --- Weather display ---
+  const weatherDisplay = document.createElement('div');
+  weatherDisplay.id = 'weather-display';
+  weatherDisplay.style.position = 'fixed';
+  weatherDisplay.style.top = '20px';
+  weatherDisplay.style.right = '20px';
+  weatherDisplay.style.background = 'rgba(26, 26, 26, 0.85)';
+  weatherDisplay.style.color = '#ecf0f1';
+  weatherDisplay.style.padding = '8px 12px';
+  weatherDisplay.style.borderRadius = '4px';
+  weatherDisplay.style.fontSize = '12px';
+  weatherDisplay.style.zIndex = '99';
+  weatherDisplay.style.pointerEvents = 'none';
+  weatherDisplay.style.opacity = '0';
+  weatherDisplay.style.transition = 'opacity 0.3s';
+  document.body.appendChild(weatherDisplay);
+
+  function updateWeatherDisplay(weather) {
+    if (!weather || weather.temperature === null) {
+      weatherDisplay.style.opacity = '0';
+      return;
+    }
+    const temp = Math.round(weather.temperature);
+    const condition = weather.condition;
+    const precip = weather.precipitation || 0;
+    
+    let icon = '☀️';
+    let desc = 'Clear';
+    
+    if (condition !== null) {
+      if (condition <= 3) { icon = '☀️'; desc = 'Clear'; }
+      else if (condition <= 48) { icon = '☁️'; desc = 'Cloudy'; }
+      else if (condition <= 67) { icon = '🌧️'; desc = 'Rain'; }
+      else if (condition <= 77) { icon = '❄️'; desc = 'Snow'; }
+      else if (condition <= 82) { icon = '🌧️'; desc = 'Rain showers'; }
+      else { icon = '⛈️'; desc = 'Thunderstorm'; }
+    }
+    
+    weatherDisplay.innerHTML = `${icon} ${temp}°C ${precip > 0 ? `· ${precip.toFixed(1)}mm` : ''}`;
+    weatherDisplay.style.opacity = '1';
+  }
+
+  // --- Chronicle Replay UI ---
+  const replayContainer = document.createElement('div');
+  replayContainer.id = 'replay-container';
+  replayContainer.style.position = 'fixed';
+  replayContainer.style.top = '100px';
+  replayContainer.style.left = '20px';
+  replayContainer.style.zIndex = '100';
+  replayContainer.style.display = 'none';
+  replayContainer.innerHTML = `
+    <div style="background: #2c3e50; color: #ecf0f1; padding: 12px 16px; border-radius: 6px; font-size: 13px; min-width: 200px;">
+      <div style="font-size: 11px; opacity: 0.7; margin-bottom: 6px;">Chronicle Replay</div>
+      <input type="date" id="replay-date" style="width: 100%; margin: 6px 0; padding: 4px; background: #34495e; color: #ecf0f1; border: none; border-radius: 4px;">
+      <div style="display: flex; justify-content: space-between; margin: 6px 0;">
+        <button id="replay-prev" style="flex: 1; margin-right: 4px; padding: 4px; background: #34495e; color: #ecf0f1; border: none; border-radius: 4px; cursor: pointer;">Prev</button>
+        <button id="replay-next" style="flex: 1; margin-left: 4px; padding: 4px; background: #34495e; color: #ecf0f1; border: none; border-radius: 4px; cursor: pointer;">Next</button>
+      </div>
+      <button id="replay-start" style="width: 100%; padding: 6px; margin: 6px 0; background: #27ae60; color: #fff; border: none; border-radius: 4px; cursor: pointer;">Start Replay</button>
+      <button id="replay-stop" style="width: 100%; padding: 6px; background: #e74c3c; color: #fff; border: none; border-radius: 4px; cursor: pointer; display: none;">Stop</button>
+      <div id="replay-status" style="font-size: 11px; opacity: 0.7; margin-top: 6px;">Ready</div>
+    </div>
+  `;
+  document.body.appendChild(replayContainer);
+
+  const replayDateInput = document.getElementById('replay-date');
+  const replayPrevBtn = document.getElementById('replay-prev');
+  const replayNextBtn = document.getElementById('replay-next');
+  const replayStartBtn = document.getElementById('replay-start');
+  const replayStopBtn = document.getElementById('replay-stop');
+  const replayStatus = document.getElementById('replay-status');
+
+  function updateReplayStatus(msg) {
+    replayStatus.textContent = msg;
+  }
+
+  // --- Chronicle Replay Engine ---
+
+  function loadReplayEvents(date) {
+    fetch(`/api/archive?date=${date.toISOString().split('T')[0]}`)
+      .then((res) => {
+        if (!res.ok) throw new Error('Network error');
+        return res.json();
+      })
+      .then((data) => {
+        if (!data.ok) throw new Error(data.error || 'No data');
+        const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+        const dayEnd = dayStart + 86400000;
+        replayEvents = (data.events || [])
+          .filter(ev => ev && ev.ts >= dayStart && ev.ts < dayEnd)
+          .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        replayIndex = 0;
+        updateReplayStatus(`${replayEvents.length} events loaded for ${date.toLocaleDateString()}`);
+        replayStartBtn.disabled = false;
+        replayStopBtn.style.display = 'none';
+      })
+      .catch((e) => {
+        console.error('[workshop] replay load error:', e);
+        updateReplayStatus('Error loading archive data');
+        replayStartBtn.disabled = false;
+        replayStopBtn.style.display = 'none';
+      });
+  }
+
+  function replayNextFrame() {
+    if (!replayActive || replayIndex >= replayEvents.length) {
+      replayActive = false;
+      replayStartBtn.disabled = false;
+      replayStopBtn.style.display = 'none';
+      updateReplayStatus('Complete');
+      return;
+    }
+
+    const ev = replayEvents[replayIndex];
+    if (!ev || !ev.tool) {
+      replayIndex++;
+      replayNextFrame();
+      return;
+    }
+
+    const msg = JSON.stringify({
+      type: 'tool-event',
+      event: ev,
+      guild: { xp: 0, deeds: 0, level: 1, title: 'Novice', into: 0, need: 10 }
+    });
+
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(msg);
+    }
+
+    replayIndex++;
+    const percent = Math.round((replayIndex / replayEvents.length) * 100);
+    updateReplayStatus(`Replaying ${ev.tool} (${percent}%)`);
+
+    replayTimeout = setTimeout(replayNextFrame, 10);
+  }
+
+  function startReplay(date) {
+    replayActive = true;
+    replayDate = date;
+    replayIndex = 0;
+    replayEvents = [];
+    replayStartBtn.disabled = true;
+    replayStopBtn.style.display = 'inline-block';
+    updateReplayStatus('Starting...');
+    replayNextFrame();
+  }
+
+  function stopReplay() {
+    replayActive = false;
+    if (replayTimeout) {
+      clearTimeout(replayTimeout);
+      replayTimeout = null;
+    }
+    replayIndex = 0;
+    replayEvents = [];
+    replayStartBtn.disabled = false;
+    replayStopBtn.style.display = 'none';
+    updateReplayStatus('Stopped');
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'tool-event',
+        event: { tool: 'replay-stop', sessionID: 'local', ts: Date.now() },
+        guild: { xp: 0, deeds: 0, level: 1, title: 'Novice', into: 0, need: 10 }
+      }));
+    }
+  }
+
+  // Wire up controls
+  replayPrevBtn.onclick = () => {
+    const date = new Date(replayDateInput.value);
+    const prev = new Date(date);
+    prev.setDate(prev.getDate() - 1);
+    loadReplayEvents(prev);
+  };
+
+  replayNextBtn.onclick = () => {
+    const date = new Date(replayDateInput.value);
+    const next = new Date(date);
+    next.setDate(next.getDate() + 1);
+    loadReplayEvents(next);
+  };
+
+  replayStartBtn.onclick = () => {
+    const date = new Date(replayDateInput.value);
+    if (isNaN(date)) return;
+    startReplay(date);
+  };
+
+  replayStopBtn.onclick = stopReplay;
+
+  // Initialize: show today's date and load events
+  const today = new Date();
+  replayDateInput.value = today.toISOString().split('T')[0];
+  loadReplayEvents(today);
+
+  // --- Owl Post: draw owl on canvas ---
+  let owlPhase = 0;
+  let owlTs = 0;
+
+  function drawOwl() {
+    if (!layout) return;
+    const s = layout.cs;
+    const w = layout.w;
+    const h = layout.h;
+    const groundY = layout.groundY;
+
+    ctx.save();
+    ctx.translate(w * 0.15, groundY * 0.4);
+    ctx.fillStyle = '#7f8c8d';
+    // Owl body
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s * 1.8, s * 1.2, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#6c7a89';
+    ctx.lineWidth = s * 0.15;
+    ctx.stroke();
+    // Owl eyes
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.4, -s * 0.15, s * 0.2, s * 0.25, 0, 0, TAU);
+    ctx.ellipse(s * 0.4, -s * 0.15, s * 0.2, s * 0.25, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#333';
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.4, -s * 0.15, s * 0.1, s * 0.15, 0, 0, TAU);
+    ctx.ellipse(s * 0.4, -s * 0.15, s * 0.1, s * 0.15, 0, 0, TAU);
+    ctx.fill();
+    // Owl beak
+    ctx.fillStyle = '#e67e22';
+    ctx.beginPath();
+    ctx.arc(0, s * 0.3, s * 0.15, 0, TAU);
+    ctx.fill();
+    // Owl wings (simple curves)
+    ctx.strokeStyle = '#6c7a89';
+    ctx.lineWidth = s * 0.1;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.curveTo(s * 2.5, -s * 1.5, s * 4, s * 0.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function frame(ts) {
   handleResize();
   initDust();
   setupUI();

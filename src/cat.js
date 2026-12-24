@@ -12,6 +12,9 @@ export class WorkshopCat {
     this.targetX = null;
     this.moving = false;
     this.zoomingNow = false;
+    this.state = 'alert'; // sleeping, dozing, alert, zoomies, sunbath, forge-nap-after-idle
+    this.stateTs = 0; // timestamp of current state start
+    this.inactiveSince = 0; // timestamp of last inactivity
   }
 
   scale(sx, sy) {
@@ -30,6 +33,29 @@ export class WorkshopCat {
       this.targetX = this.x < layout.w * 0.5 ? layout.w * 0.74 : layout.w * 0.24;
     }
     this.zoomUntil = ts + 5000;
+
+    // --- State transitions on work event ---
+    // If currently zooming or recently zoomed, stay in zoomies briefly
+    if (this.state === 'zoomies') {
+      // Transition out of zoomies after 5s of no target movement
+      if (ts - this.stateTs > 5000) {
+        // Transition based on time-of-day
+        const hour = new Date(ts).getHours();
+        if (hour >= 22 || hour < 6) {
+          this.state = 'sleeping';
+        } else if (hour >= 8 && hour < 18) {
+          this.state = 'alert';
+        } else {
+          this.state = 'sunbath';
+        }
+      }
+      return;
+    }
+
+    // Work event: enter zoomies state
+    this.state = 'zoomies';
+    this.stateTs = ts;
+    this.inactiveSince = 0;
   }
 
   update(dt, ts, layout) {
@@ -37,6 +63,76 @@ export class WorkshopCat {
     if (this.x == null) {
       this.x = home.x;
       this.y = home.y;
+    }
+
+    // --- State-specific behavior ---
+    const hour = new Date(ts).getHours();
+    const inactiveMs = ts - this.inactiveSince;
+
+    switch (this.state) {
+      case 'sleeping':
+        // Cat is asleep on the rug, very gentle periodic movement
+        this.x = home.x + Math.sin(ts / 2000) * 2 * layout.u;
+        this.y = home.y + Math.cos(ts / 3000) * 3 * layout.u;
+        this.dir = 1;
+        this.hop = 0;
+        this.zoomingNow = false;
+        // Transition to dozing after 10s of sleep, or if activity detected
+        if (inactiveMs > 10000) {
+          this.state = 'dozing';
+          this.inactiveSince = ts; // reset for dozing timer
+        }
+        break;
+
+      case 'dozing':
+        // Cat is half-asleep, very gentle movement toward home center
+        this.x = home.x + Math.sin(ts / 1500) * 5 * layout.u;
+        this.y = home.y + Math.cos(ts / 2500) * 4 * layout.u;
+        this.dir = 1;
+        this.hop = Math.abs(Math.sin(ts / 70)) * 2 * layout.u;
+        this.zoomingNow = false;
+        // Transition back to alert after 8s, or if work event comes
+        if (inactiveMs > 8000) {
+          this.state = 'alert';
+          this.inactiveSince = ts;
+        }
+        break;
+
+      case 'alert':
+        // Existing normal behavior — fall through to zoom check below
+        break;
+
+      case 'zoomies':
+        // Already handled above in the ts < this.zoomUntil check
+        break;
+
+      case 'sunbath':
+        // Cat basks in a warm spot, gentle sway
+        this.x = home.x + Math.sin(ts / 2500) * 3 * layout.u;
+        this.y = home.y + Math.cos(ts / 3500) * 4 * layout.u;
+        this.dir = 1;
+        this.hop = Math.abs(Math.sin(ts / 500)) * 3 * layout.u;
+        this.zoomingNow = false;
+        // After 12s of sunbathing, transition to forge-nap-after-idle
+        if (inactiveMs > 12000) {
+          this.state = 'forge-nap-after-idle';
+          this.inactiveSince = ts;
+        }
+        break;
+
+      case 'forge-nap-after-idle':
+        // Cat is napping after a period of inactivity
+        this.x = home.x + Math.sin(ts / 2000) * 2 * layout.u;
+        this.y = home.y + Math.cos(ts / 3000) * 3 * layout.u;
+        this.dir = 1;
+        this.hop = 0;
+        this.zoomingNow = false;
+        // After 6s, wake back to alert
+        if (inactiveMs > 6000) {
+          this.state = 'alert';
+          this.inactiveSince = ts;
+        }
+        break;
     }
 
     if (ts < this.zoomUntil) {

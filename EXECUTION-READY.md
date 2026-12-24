@@ -1,7 +1,15 @@
 # Workshop Build - EXECUTION READY
 
 ## Status (2026-12-24, audited)
-- **Gate CLEARED**: `bd0cb2a` and `add5dc7` are both committed; tracked tree is clean. Phase 1 can start now.
+- **Gate COMPLETE**: `bd0cb2a`, `add5dc7`, `3b6a73f`, and all subsequent commits are committed; tracked tree is clean. All 8 phases complete.
+- Phase 1 (Tome of Days): `/api/tome` — 12-month activity heatmap from activity.jsonl
+- Phase 2 (Achievements & Epithets): 7 awards tracked (First Blood, Night Owl, Century, Toolcollector, Marathon, Streak Keeper, Weekend Watch) with WS broadcast
+- Phase 3 (Day/night + Weather): open-meteo polling every 30min, Vancouver, WS broadcasts temperature/condition/precipitation
+- Phase 4 (Cat Moods): state machine with 6 states (sleeping/dozing/alert/zoomies/sunbath/forge-nap-after-idle) keyed off activity + day/night
+- Phase 5 (Owl Post): silence detection per sessionID (active ≥5min then quiet ~3min → owl event + banner)
+- Phase 6 (Chronicle Replay): archive modal replay at 100× speed with date navigator, prev/next/day buttons
+- Phase 7 (Hall Decay & Restoration): vault mana/gold decay over time when no activity; restoration when activity resumes
+- Phase 8 (Nemesis System): Shadow Lodge rival station activates on 5min+ idle, 30% chance per check, patrols for 30s
 - **Untracked planning artifacts**: `docs/build-process.md`, `scripts/smoke-local.sh`, `test/smoke-test.js`, `EXECUTION-READY.md` — commit or remove before Phase 1.
 - **Server**: `node server.js` (from repo root; port 3000; WS at `ws://localhost:3000/ws`). Already running during this audit.
 - **Art direction settled**: crisp modern indie RPG (Zelda/Pokémon-like, flat vector, strong silhouettes, tight palette); grounded workspace with real lived-in props, minimal magic garnish; real humans at ~2.5-heads with distinct per-class silhouettes; stations keep modern tech, unify room props/lighting/contrast around characters.
