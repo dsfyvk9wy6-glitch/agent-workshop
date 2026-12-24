@@ -9,8 +9,8 @@ import {
 import { WorkshopCat } from './cat.js';
 import { Ambience } from './ambience.js';
 
-// Access STATIONS from the browser window (exported by server.js)
-const STATIONS = (typeof window !== 'undefined' ? window : {}).STATIONS || [];
+// Station definitions (with tool patterns) arrive in the WS init message.
+let stationDefs = [];
 
 const canvas = document.getElementById('room');
 const ctx = canvas.getContext('2d');
@@ -115,7 +115,7 @@ function renderDetail(row) {
   const earlier = list.length - shown.length;
   detail.innerHTML =
     (earlier > 0 ? `<span class="jd-more">+${earlier} earlier</span>` : '') +
-    shown.map((e) => `<span class="jd-time">${formatClock(e.ts)}</span>`).join('');
+    shown.map((e) => `<span class="jd-time">${formatClock(e.ts)}</span>`).join(' · ');
 }
 
 // --- Capture log row clicks for agent summoning and detail toggling ---
@@ -186,11 +186,13 @@ function formatGold(cost) {
 }
 
 let lastGuildLevel = null;
+let lifetimeDeeds = 0;
 let guildLevelTimer = null;
 let toolEventsSinceVault = 0;
 
 function updateGuild(guild) {
   if (!guild || typeof guild !== 'object') return;
+  if (Number.isFinite(Number(guild.deeds))) lifetimeDeeds = Number(guild.deeds);
   const level = Number(guild.level) || 1;
   const into = Number(guild.into) || 0;
   const need = Math.max(1, Number(guild.need) || 150);
@@ -490,7 +492,7 @@ function addLogRow(ev, quiet = false) {
 
 function updateStats() {
   const a = agents.size;
-  const e = events.length;
+  const e = lifetimeDeeds || events.length;
   statsEl.textContent = `${a} adventurer${a === 1 ? '' : 's'} · ${e} deed${e === 1 ? '' : 's'}`;
   const idleNote = document.getElementById('idle-note');
   if (idleNote) idleNote.classList.toggle('hidden', a > 0);
@@ -519,6 +521,7 @@ function setStatus(state) {
 function onInit(msg) {
   if (initialized) return;
   initialized = true;
+  if (Array.isArray(msg.stations)) stationDefs = msg.stations;
   const list = Array.isArray(msg.events) ? msg.events : [];
   for (const ev of list) {
     events.push(ev);
@@ -794,21 +797,29 @@ function setupUI() {
   }
 
   // Tooltip rendering
+  function hideCanvasTip() {
+    if (!canvasTip) return;
+    canvasTip.classList.add('hidden');
+    canvasTip.setAttribute('aria-hidden', 'true');
+  }
+
   function renderCanvasTip(over) {
     if (!canvasTip) return;
-    let html = '';
     if (!over) {
-      canvasTip.hidden = true;
+      hideCanvasTip();
       return;
     }
+    let html = '';
+    let aria = '';
     if (over.kind === 'agent') {
       const a = agents.get(over.id);
       if (!a) {
-        canvasTip.hidden = true;
+        hideCanvasTip();
         return;
       }
       const sid = String(a.sessionID || 'local').replace(/^ses[_-]?/i, '');
       const who = `${['Mage', 'Knight', 'Ranger', 'Scholar'][a.classId || 0] || 'Adventurer'} · …${sid.slice(-4)}`;
+      aria = `Agent ${sid.slice(-4)} — ${a.state === 'work' ? (a.tool || 'at work') : (a.state || 'idle')}`;
       let what;
       if (a.state === 'work' && a.station) {
         const meta = STATION_META[a.station];
@@ -824,6 +835,11 @@ function setupUI() {
       html = `<div class="tip-who">${who}</div><div class="tip-what">${what}</div><div class="tip-hint">click to find their deeds in the log</div>`;
     } else {
       const meta = STATION_META[over.id];
+      if (!meta) {
+        hideCanvasTip();
+        return;
+      }
+      aria = `Station ${meta.label}`;
       let working = 0, heading = 0;
       for (const a of agents.values()) {
         if (a.state === 'work' && a.station === over.id) working++;
@@ -833,7 +849,7 @@ function setupUI() {
         ? `${working} at work${heading ? ` · ${heading} heading over` : ''}`
         : 'quiet — awaiting deeds';
       // Enhanced station tooltip with tool count badge
-      const stationTools = STATIONS.find(s => s.id === over.id);
+      const stationTools = stationDefs.find(s => s.id === over.id);
       const toolCount = stationTools?.patterns?.length || 0;
       let toolsDisplay = stationTools?.patterns?.slice(0, 3).join(', ') || 'tools';
       if (toolCount > 3) toolsDisplay += ` <span class="tool-count">+${toolCount - 3} more</span>`;
@@ -843,7 +859,7 @@ function setupUI() {
           <div class="tools-list">${toolsDisplay}</div>
           <div class="tool-count-badge ${people.includes('heading over') ? 'active' : ''}">${people}</div>
         </div>
-        <div class="tip-hint">${stationTools?.label || 'Station'}</div>
+        <div class="tip-hint">click to pulse the station</div>
       `;
     }
     // Update content only if changed
@@ -851,27 +867,21 @@ function setupUI() {
       canvasTip.innerHTML = html;
       canvasTip._html = html;
     }
-    // Position
-    canvasTip.hidden = false;
+    // Show the tooltip (toggle the CSS class; the element starts hidden)
+    canvasTip.classList.remove('hidden');
+    canvasTip.setAttribute('aria-hidden', 'false');
+    canvasTip.setAttribute('aria-label', aria || 'Agent or station information');
+    // Position relative to the room (the tooltip lives inside #room-wrap)
     let left = mouse.x + 16;
     let top = mouse.y + 18;
     const tw = canvasTip.offsetWidth;
     const th = canvasTip.offsetHeight;
-    if (left + tw > layout.w - 8) left = mouse.x - tw - 14;
-    if (top + th > layout.h - 8) top = mouse.y - th - 12;
+    const maxW = layout?.w || canvas.clientWidth || window.innerWidth;
+    const maxH = layout?.h || canvas.clientHeight || window.innerHeight;
+    if (left + tw > maxW - 8) left = mouse.x - tw - 14;
+    if (top + th > maxH - 8) top = mouse.y - th - 12;
     canvasTip.style.left = `${Math.max(8, left)}px`;
     canvasTip.style.top = `${Math.max(8, top)}px`;
-    
-    // Update ARIA attributes for screen readers
-    if (over) {
-      let roleText = over.kind === 'agent' ? 'Agent' : 'Station';
-      let nameText = over.kind === 'agent' 
-        ? `Agent ${over.id.substring(0, 8)} - ${over.tool || 'Unknown tool'}`
-        : `Station ${over.id} - ${meta?.label || 'Unknown'}`;
-      canvasTip.setAttribute('aria-label', `${nameText} - ${over.kind}`);
-    } else {
-      canvasTip.setAttribute('aria-label', 'No element hovered');
-    }
   }
 
   // --- Enhanced mouse tracking for better tooltip positioning ---
@@ -887,11 +897,7 @@ function setupUI() {
       a.hovered = (mouse.over?.kind === 'agent' && mouse.over.id === a.sessionID);
     }
     renderCanvasTip(mouse.over);
-    tooltipHovered = true;
   });
-
-  // --- Persistent tooltip behavior ---
-  let tooltipHovered = false;
 
   // Touch support for mobile devices
   canvas.addEventListener('touchstart', (e) => {
@@ -914,49 +920,18 @@ function setupUI() {
     }
   });
 
-  // Persistent tooltip: stay open when moving between canvas and tooltip
-  if (canvasTip) {
-    canvasTip.addEventListener('mouseenter', () => {
-      tooltipHovered = true;
-    });
-    canvasTip.addEventListener('mouseleave', () => {
-      // Delay closing to allow mouseleave from canvas to propagate
-      setTimeout(() => {
-        if (!tooltipHovered && mouse.over) {
-          canvasTip.hidden = true;
-          mouse.over = null;
-          for (const a of agents.values()) a.hovered = false;
-        }
-      }, 100);
-    });
-    // Click to dismiss
-    canvasTip.addEventListener('click', (e) => {
-      e.stopPropagation();
-      canvasTip.hidden = true;
-      mouse.over = null;
-      for (const a of agents.values()) a.hovered = false;
-      tooltipHovered = false;
-    });
-  }
-
   canvas.addEventListener('mouseleave', () => {
     mouse.x = -1; mouse.y = -1; mouse.over = null;
     for (const a of agents.values()) a.hovered = false;
-    // Don't close tooltip immediately if user is moving to it
-    setTimeout(() => {
-      if (!tooltipHovered) {
-        if (canvasTip) canvasTip.hidden = true;
-      }
-    }, 150);
+    hideCanvasTip();
   });
 
   // --- Keyboard navigation support for accessibility ---
-  canvas.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !canvasTip.hidden) {
-      canvasTip.hidden = true;
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && canvasTip && !canvasTip.classList.contains('hidden')) {
+      hideCanvasTip();
       mouse.over = null;
       for (const a of agents.values()) a.hovered = false;
-      tooltipHovered = false;
     }
   });
 

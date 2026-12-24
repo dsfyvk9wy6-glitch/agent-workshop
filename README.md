@@ -1,6 +1,6 @@
 # The Workshop — Guild Hall
 
-A cozy RPG-styled local hall where little guild adventurers walk between stations as OpenCode makes tool calls, earn guild XP with every deed, and keep a plain quest log, chronicle and party vault in the same app.
+A cozy RPG-styled local hall where little guild adventurers walk between stations as OpenCode makes tool calls, earn guild XP with every deed, and keep a quest log, quest journal and vault in the same app.
 
 ## Run
 
@@ -25,11 +25,12 @@ Every tool call becomes a guild deed, summoning or updating an adventurer at its
 
 ## Panels
 
-- **Guild card** (under the title): rank, level, XP bar and guild title. Every deed grants **+10 XP**; the rank ladder grows with the log's lifetime event count.
-- **Party Vault** (inside the guild card): today's **mana** (tokens in/out/reasoning) and **gold** (API cost) summed from OpenCode's `opencode.db` sessions updated today. Refreshes every 20s and every 12 deeds.
-- **Quest Log** (right side): live list of every deed with time, session tail, tool name, station color and +10 XP.
-- **📜 Chronicle** (footer): today's recap — total deeds, XP earned, adventurers, most-used tools, stations visited and full timeline. Powered by `GET /api/journal`.
-- **♪ Tavern Ambience** (footer): WebAudio-only generated rain and low hum that get livelier with activity. No audio files, off by default.
+- **Adventurer's Path** card (under the title): rank, level, XP bar and title ladder (Novice → Mythbound). Every deed grants **+10 XP**.
+- **Vault** (inside the card): today's **mana** (tokens in/out/reasoning) and **gold** (API cost) summed from OpenCode's `opencode.db` sessions updated today. Refreshes every 20s and every 12 deeds.
+- **Quest Log** (side panel, or below the hall on narrow screens): live list of every deed with time, session tail, tool name, station color and +10 XP. Repeated identical deeds collapse into a `×N` row; click a deed to summon/highlight its adventurer and toggle the collapsed detail.
+- **Canvas tooltips**: hover an adventurer or station for live status (and the station's tools); click a station to pulse it.
+- **📜 Today's Quest Log** (footer, opens the Quest Journal): today's recap — total deeds, XP earned, adventurers, most-used tools, stations visited and full timeline. Powered by `GET /api/journal`.
+- **♪ Ambience** (footer): WebAudio-only generated rain and low hum that get livelier with activity. No audio files, off by default.
 
 ## Backend
 
@@ -41,7 +42,7 @@ Single Node.js server on port 3000:
 | `GET /ws` | WebSocket: `init` snapshot (events, stations, guild) + live `tool-event` messages with `guild` |
 | `POST /tool` | Accepts `{ tool, sessionID, callID }`, logs and broadcasts |
 | `GET /api/log?limit=60` | Recent in-memory events |
-| `GET /api/journal` | Today's chronicle data |
+| `GET /api/journal` | Today's quest journal data |
 | `GET /api/vault` | Today's party vault: mana, token breakdown and gold cost |
 | `GET /health` | Health check |
 
@@ -54,12 +55,12 @@ Global plugin `~/.config/opencode/plugins/particle-bridge.ts` hooks `tool.execut
 ## Files
 
 ```
-server.js          HTTP + WebSocket + chronicle/vault API
-index.html         guild hall layout, quest log, chronicle modal, RPG styles
+server.js          HTTP + WebSocket + journal/vault API
+index.html         guild hall layout, quest log, quest journal modal, RPG styles
 src/scene.js       guild hall art (stone walls, banners, bookshelf, window, mailroom, rug, desks, plant, lights)
-src/agents.js      tool→station mapping, agent walk/work/doze behavior, sparks
+src/agents.js      agent walk/work/doze behavior, sparks
 src/cat.js         Workshop Cat state + drawing
 src/ambience.js    generative WebAudio rain + hum
-src/workshop.js    main loop, logging, guild/vault updates, reconnect, chronicle modal
+src/workshop.js    main loop, logging, tooltip + row interactivity, guild/vault updates, reconnect, quest journal modal
 data/activity.jsonl  runtime log (gitignored)
 ```

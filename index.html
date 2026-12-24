@@ -790,15 +790,20 @@
     }
 
     @media (max-width: 860px) {
+      html, body { height: auto; min-height: 100%; overflow-y: auto; overflow-x: hidden; }
       #app {
         grid-template-columns: 1fr;
-        grid-template-rows: minmax(0, 1fr) minmax(250px, 52vh);
+        grid-template-rows: minmax(280px, 52vh) auto;
+        height: auto;
+        min-height: 100dvh;
+        width: 100%;
       }
       #app.log-hidden {
         grid-template-columns: 1fr;
-        grid-template-rows: minmax(0, 1fr);
+        grid-template-rows: minmax(280px, 100dvh);
       }
       #log-panel { border-left: none; border-top: 1px solid var(--line); }
+      .log-scroll { flex: none; min-height: 160px; max-height: 46vh; }
     }
   </style>
 </head>
@@ -806,6 +811,7 @@
   <div id="app">
     <main id="room-wrap">
       <canvas id="room" aria-label="The Workshop — animated guild hall where adventurers work at stations"></canvas>
+      <div id="canvas-tip" class="canvas-tip hidden" role="tooltip" aria-hidden="true"></div>
       <div id="hud">
         <div class="brand-chip"><span class="brand-dot"></span><span>⚔ The Workshop · Guild Hall</span></div>
         <button id="show-log" title="Show quest log (L)">📜 Quest Log</button>
@@ -853,8 +859,6 @@
       </div>
 
       <div class="log-scroll" id="log-scroll">
-        <!-- Legibility: tooltip overlay for canvas elements -->
-        <div id="canvas-tip" class="canvas-tip hidden" aria-hidden="true"></div>
         <div id="log-list" class="log-list"></div>
         <div id="log-empty" class="log-empty">
           <div class="log-empty-icon">⚔️</div>

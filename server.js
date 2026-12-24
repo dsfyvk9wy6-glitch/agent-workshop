@@ -37,6 +37,7 @@ function guildState() {
   const nextXp = xpForLevel(level + 1);
   return {
     xp,
+    deeds: totalEventCount,
     level,
     title: GUILD_TITLES[Math.min(level - 1, GUILD_TITLES.length - 1)],
     into: xp - floorXp,
@@ -53,7 +54,7 @@ const STATIONS = [
     id: 'library',
     label: "Sage's Library",
     color: '#10b981',
-    patterns: ['read', 'grep', 'glob', 'list', 'ls', 'find', 'skill', 'todo', 'todowrite', 'task', 'subagent', 'agent', 'plan'],
+    patterns: ['read', 'grep', 'glob', 'list', 'ls', 'find', 'skill', 'todo', 'todowrite', 'task', 'subagent', 'agent', 'plan', 'ctx'],
   },
   {
     id: 'code',
@@ -84,7 +85,7 @@ const STATIONS = [
 const DEFAULT_STATION = STATIONS.find((s) => s.id === 'code');
 
 function publicStations() {
-  return STATIONS.map(({ id, label, color }) => ({ id, label, color }));
+  return STATIONS.map(({ id, label, color, patterns }) => ({ id, label, color, patterns: [...patterns] }));
 }
 
 function resolveStation(tool) {
@@ -124,12 +125,18 @@ function cleanText(value, fallback, maxLength) {
   return text || fallback;
 }
 
+// MCP bridges sometimes send a doubled server prefix ("notion_notion-fetch").
+function tidyToolName(name) {
+  return String(name || '').replace(/^([a-z0-9]+)_(?=\1[_-])/i, '');
+}
+
 function normalizeStored(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.tool !== 'string') return null;
-  const station = STATIONS.find((s) => s.id === raw.station) || resolveStation(raw.tool);
+  const tool = tidyToolName(cleanText(raw.tool, 'unknown', 80));
+  const station = resolveStation(tool);
   return {
     id: cleanText(raw.id, `${raw.ts}-${Math.random().toString(36).slice(2, 7)}`, 80),
-    tool: cleanText(raw.tool, 'unknown', 80),
+    tool,
     sessionID: cleanText(raw.sessionID, 'local', 80),
     callID: cleanText(raw.callID, '', 80),
     ts: Number(raw.ts) || Date.now(),
@@ -140,7 +147,7 @@ function normalizeStored(raw) {
 }
 
 function buildEvent(payload) {
-  const tool = cleanText(payload.tool, 'unknown', 80);
+  const tool = tidyToolName(cleanText(payload.tool, 'unknown', 80));
   const sessionID = cleanText(payload.sessionID, 'local', 80);
   const callID = cleanText(payload.callID, '', 80);
   const station = resolveStation(tool);
