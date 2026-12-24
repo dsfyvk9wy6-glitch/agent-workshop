@@ -57,7 +57,6 @@ let nemesisStation = null; // { id, label, color, lastActivity }
 let nemesisTimer = null; // setTimeout ID for nemesis checks
 const NEMESIS_IDLE_TIMEOUT = 5 * 60 * 1000;  // 5 min idle → nemesis wakes
 const NEMESIS_ACTIVATION_CHANCE = 0.3;        // 30% chance to act when checking
-renderScale = 1;
 
 // --- Chronicle Replay: play back past days at 100× ---
 let replayActive = false;     // whether replay is running
