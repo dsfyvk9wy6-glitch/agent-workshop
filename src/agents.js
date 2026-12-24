@@ -1,6 +1,6 @@
 // Little agents that walk between workshop stations and work on tool calls.
 
-import { TAU, STATION_META, slotPosition, rgba, rr } from './scene.js';
+import { TAU, STATION_META, SLOT_OFFSETS, slotPosition, rgba, rr } from './scene.js';
 
 export const MAX_AGENTS = 14;
 export const AGENT_IDLE_MS = 26000;
@@ -21,6 +21,27 @@ function stationOf(ev) {
   return STATION_META[ev?.station] ? ev.station : 'code';
 }
 
+function restSpotsOf(layout) {
+  return layout.restSpots || layout.lounge;
+}
+
+// Every resting agent holds one claimed seat (restIdx). Pick the nearest free seat from
+// `preferred`, skipping any claimed by another agent so nobody stacks on a resting spot.
+function claimRestSpot(preferred, agents, layout, ignore) {
+  const spots = restSpotsOf(layout);
+  const used = new Set();
+  for (const other of agents.values()) {
+    if (other !== ignore && other.restIdx !== null && other.restIdx !== undefined) used.add(other.restIdx);
+  }
+  const n = spots.length;
+  for (let k = 0; k < n; k++) {
+    const i = (preferred + k) % n;
+    if (!used.has(i)) return { index: i, ...spots[i] };
+  }
+  const i = Math.abs(preferred) % n;
+  return { index: i, ...spots[i] };
+}
+
 export function createAgent(sessionID, layout, agents) {
   if (agents.size >= MAX_AGENTS) {
     let victim = null;
@@ -36,17 +57,17 @@ export function createAgent(sessionID, layout, agents) {
   }
 
   const hash = hashCode(sessionID);
-  const lounge = layout.lounge[hash % layout.lounge.length];
+  const rest = claimRestSpot(hash % restSpotsOf(layout).length, agents, layout);
   const agent = {
     sessionID,
     hue: (hash * 137.508) % 360,
     classId: (hash >>> 3) % ARCHETYPE_COUNT,
     skin: SKIN_TONES[(hash >>> 5) % SKIN_TONES.length],
     hair: HAIR_TONES[(hash >>> 9) % HAIR_TONES.length],
-    x: lounge.x,
-    y: lounge.y,
-    targetX: lounge.x,
-    targetY: lounge.y,
+    x: rest.x,
+    y: rest.y,
+    targetX: rest.x,
+    targetY: rest.y,
     dir: 1,
     phase: (hash % 1000) / 159,
     walkPhase: Math.random() * TAU,
@@ -54,7 +75,8 @@ export function createAgent(sessionID, layout, agents) {
     station: null,
     targetStation: null,
     slot: 0,
-    loungeIdx: hash % layout.lounge.length,
+    loungeIdx: rest.index,
+    restIdx: rest.index,
     tool: '',
     stationColor: '#94a3b8',
     lastEventAt: 0,
@@ -70,13 +92,15 @@ export function assignSlot(agent, stationId, agents, layout) {
   const used = new Set();
   for (const other of agents.values()) {
     if (other === agent) continue;
-    if (other.targetStation === stationId && (other.state === 'work' || other.state === 'walk')) {
+    const stationRef = other.targetStation || other.station;
+    if (stationRef === stationId && (other.state === 'work' || other.state === 'walk' || other.state === 'doze')) {
       used.add(other.slot);
     }
   }
   let slot = 0;
-  while (used.has(slot) && slot < 24) slot++;
-  slot %= 5;
+  const totalSlots = SLOT_OFFSETS.length;
+  while (used.has(slot) && slot < totalSlots) slot++;
+  if (slot >= totalSlots) slot = 0;
   agent.slot = slot;
   agent.targetStation = stationId;
   agent.station = null;
@@ -90,6 +114,7 @@ export function routeAgent(ev, agents, layout, stationActive, sparks) {
   let agent = agents.get(ev.sessionID || 'local');
   if (!agent) agent = createAgent(ev.sessionID || 'local', layout, agents);
   assignSlot(agent, stationId, agents, layout);
+  agent.restIdx = null;
   agent.tool = ev.tool || 'tool';
   agent.stationColor = STATION_META[stationId].color;
   agent.lastEventAt = Date.now();
@@ -106,6 +131,7 @@ export function spawnFromInitEvent(ev, agents, layout, stationActive) {
   let agent = agents.get(ev.sessionID);
   if (!agent) agent = createAgent(ev.sessionID, layout, agents);
   assignSlot(agent, stationId, agents, layout);
+  agent.restIdx = null; // standing at the station slot now, not on a rug seat
   const p = slotPosition(layout, stationId, agent.slot);
   agent.x = p.x;
   agent.y = p.y;
@@ -127,18 +153,8 @@ export function spawnFromInitEvent(ev, agents, layout, stationActive) {
 }
 
 function pickLounge(agent, agents, layout) {
-  const used = new Set();
-  for (const other of agents.values()) {
-    if (other !== agent && other.state !== 'work' && other.loungeIdx !== undefined) {
-      used.add(other.loungeIdx);
-    }
-  }
-  for (let k = 1; k <= layout.lounge.length; k++) {
-    const i = (agent.loungeIdx + k) % layout.lounge.length;
-    if (!used.has(i)) return { index: i, ...layout.lounge[i] };
-  }
-  const i = Math.floor(Math.random() * layout.lounge.length);
-  return { index: i, ...layout.lounge[i] };
+  const total = restSpotsOf(layout).length;
+  return claimRestSpot(((agent.loungeIdx ?? 0) + 1) % total, agents, layout, agent);
 }
 
 export function updateAgents(agents, layout, ts, dt, sparks) {
@@ -172,6 +188,7 @@ export function updateAgents(agents, layout, ts, dt, sparks) {
     if (agent.state === 'work' && realNow - agent.lastEventAt > AGENT_IDLE_MS) {
       const spot = pickLounge(agent, agents, layout);
       agent.loungeIdx = spot.index;
+      agent.restIdx = spot.index; // reserve the seat before strolling so two agents never target it
       agent.targetX = spot.x;
       agent.targetY = spot.y;
       agent.targetStation = null;

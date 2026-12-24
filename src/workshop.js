@@ -289,7 +289,7 @@ function handleResize() {
         agent.targetX = p.x;
         agent.targetY = p.y;
       } else if (agent.state === 'stroll') {
-        const spot = layout.lounge[agent.loungeIdx || 0];
+        const spot = (layout.restSpots || layout.lounge)[agent.loungeIdx || 0];
         agent.targetX = spot.x;
         agent.targetY = spot.y;
       }

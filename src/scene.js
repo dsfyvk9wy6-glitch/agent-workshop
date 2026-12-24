@@ -17,6 +17,15 @@ export const SLOT_OFFSETS = [
   [40, 6],
   [-76, 14],
   [76, 14],
+  [-18, 48],
+  [18, 48],
+  [-58, 48],
+  [58, 48],
+  [-96, 50],
+  [96, 50],
+  [-36, 88],
+  [0, 88],
+  [36, 88],
 ];
 
 const BOOK_COLORS = [
@@ -69,16 +78,35 @@ export function computeLayout(w, h) {
     notion: { x: w * 0.755, y: h * 0.64, glowX: w * 0.75, glowY: wallY - 150 * u },
     ops: { x: w * 0.88, y: h * 0.79, glowX: w * 0.90, glowY: opsDeskY - 64 * u },
   };
-  const lounge = [
-    { x: w * 0.47, y: h * 0.79 },
-    { x: w * 0.56, y: h * 0.83 },
-    { x: w * 0.645, y: h * 0.78 },
-    { x: w * 0.59, y: h * 0.72 },
-    { x: w * 0.51, y: h * 0.73 },
+  // Rug geometry (mirrors drawRug). Resting spots sit in a pentagon on the inner rug,
+  // spaced wide enough that two resting adventurers never stack on each other.
+  const rugCx = w * 0.54;
+  const rugCy = wallY + floorH * 0.62;
+  const rugRx = Math.min(w * 0.275, 470 * u);
+  const rugRy = floorH * 0.27;
+  const lounge = Array.from({ length: 5 }, (_, k) => {
+    const angle = (k * TAU) / 5;
+    return {
+      x: rugCx + rugRx * 0.72 * Math.cos(angle),
+      y: rugCy + rugRy * 0.72 * Math.sin(angle),
+    };
+  });
+  // Overflow resting spots along the floor edges once all five rug seats are claimed.
+  const overflowLounge = [
+    { x: w * 0.27, y: wallY + floorH * 0.44 },
+    { x: w * 0.82, y: wallY + floorH * 0.44 },
+    { x: w * 0.24, y: wallY + floorH * 0.72 },
+    { x: w * 0.33, y: wallY + floorH * 0.92 },
+    { x: w * 0.45, y: wallY + floorH * 0.96 },
+    { x: w * 0.57, y: wallY + floorH * 0.96 },
+    { x: w * 0.69, y: wallY + floorH * 0.95 },
+    { x: w * 0.80, y: wallY + floorH * 0.76 },
+    { x: w * 0.92, y: wallY + floorH * 0.94 },
   ];
+  const restSpots = [...lounge, ...overflowLounge];
   const clock = { x: w * 0.43, y: wallY - 235 * u, r: Math.max(14, 24 * u) };
-  const catHome = { x: w * 0.42, y: wallY + floorH * 0.67 };
-  return { w, h, u, cs, wallY, floorH, opsDeskY, stations, lounge, clock, catHome };
+  const catHome = { x: w * 0.70, y: wallY + floorH * 0.82 };
+  return { w, h, u, cs, wallY, floorH, opsDeskY, stations, lounge, restSpots, clock, catHome };
 }
 
 export function slotPosition(layout, stationId, idx) {
