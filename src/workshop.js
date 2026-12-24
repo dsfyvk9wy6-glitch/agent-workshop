@@ -62,7 +62,7 @@ function summonAgent(ev) {
     // Show bubble UI if not already working
     if (!agent.bubbleUntil || agent.bubbleUntil < performance.now()) {
       agent.bubbleUntil = performance.now() + 2400;
-      agent.bubbleText = ev.tool || 'a chapter';
+      agent.bubbleText = ev.tool || 'a deed';
     }
     // Set tool in case it's different
     agent.tool = ev.tool;
@@ -82,7 +82,7 @@ function collapseInto(row, ev) {
   const xpEl = row.querySelector('.xp');
   if (toolEl) toolEl.textContent = ev.tool;
   if (tEl) tEl.textContent = formatClock(ev.ts);
-  if (xpEl) xpEl.textContent = `+${count * 10} lore`;
+  if (xpEl) xpEl.textContent = `+${count * 10} XP`;
   // Add count badge
   let badge = row.querySelector('.count');
   if (!badge) {
@@ -91,7 +91,7 @@ function collapseInto(row, ev) {
     (toolEl || row).appendChild(badge);
   }
   badge.textContent = ` ×${count}`;
-  row.title = `${count} chapters in a row · ${ev.tool} · session ${ev.sessionID || 'local'} · +${count * 10} lore — click to find the teller`;
+  row.title = `${count} deeds in a row · ${ev.tool} · session ${ev.sessionID || 'local'} · +${count * 10} XP — click to find the adventurer`;
   row.classList.add('collapsed');
   // Remove open details if any
   const detail = row.nextElementSibling;
@@ -142,7 +142,7 @@ function setupLogRowInteractivity() {
 function updateLogHint() {
   const hint = document.querySelector('.log-hint');
   if (!hint) return;
-  hint.textContent = 'click a chapter · +10 lore each';
+  hint.textContent = 'click a deed · +10 XP each';
 }
 
 // ---------------------------------------------------------------------------
@@ -175,7 +175,7 @@ function compactNumber(n) {
 }
 
 function formatMana(tokens) {
-  return `${compactNumber(tokens)} ink`;
+  return `${compactNumber(tokens)} mana`;
 }
 
 function formatGold(cost) {
@@ -195,12 +195,12 @@ function updateGuild(guild) {
   const into = Number(guild.into) || 0;
   const need = Math.max(1, Number(guild.need) || 150);
   const pct = clamp((into / need) * 100, 0, 100);
-  if (guildTitleEl) guildTitleEl.textContent = guild.title || 'Apprentice';
+  if (guildTitleEl) guildTitleEl.textContent = guild.title || 'Novice';
   if (guildLevelEl) guildLevelEl.textContent = `Lv. ${level}`;
-  if (guildXpEl) guildXpEl.textContent = `${fullFmt.format(into)} / ${fullFmt.format(need)} lore`;
+  if (guildXpEl) guildXpEl.textContent = `${fullFmt.format(into)} / ${fullFmt.format(need)} XP`;
   if (guildXpFillEl) guildXpFillEl.style.width = `${pct}%`;
   if (guildCardEl) {
-    guildCardEl.title = `Every chapter adds +10 lore · ${fullFmt.format(into)} / ${fullFmt.format(need)} lore toward the next rank`;
+    guildCardEl.title = `Every deed adds +10 XP · ${fullFmt.format(into)} / ${fullFmt.format(need)} XP toward the next rank`;
     if (lastGuildLevel !== null && level > lastGuildLevel) {
       guildCardEl.classList.remove('level-up');
       void guildCardEl.offsetWidth;
@@ -223,7 +223,7 @@ async function loadVault() {
     const parts = data.tokens || {};
     if (vaultManaEl) {
       vaultManaEl.textContent = `✦ ${formatMana(tokens)}`;
-      vaultManaEl.title = `${fullFmt.format(tokens)} ink across ${data.sessions || 0} session${data.sessions === 1 ? '' : 's'} active today` +
+      vaultManaEl.title = `${fullFmt.format(tokens)} mana across ${data.sessions || 0} session${data.sessions === 1 ? '' : 's'} active today` +
         ` (input ${compactNumber(parts.input)}, output ${compactNumber(parts.output)}, reasoning ${compactNumber(parts.reasoning)} · cache read ${compactNumber(parts.cacheRead)})`;
     }
     if (vaultGoldEl) {
@@ -470,8 +470,8 @@ function addLogRow(ev, quiet = false) {
     `<span class="dot" style="background:${color};color:${color}"></span>` +
     `<span class="sess">${esc(shortSession(ev.sessionID))}</span>` +
     `<span class="tool">${esc(ev.tool)}</span>` +
-    `<span class="xp">+10 lore</span>`;
-  row.title = `${ev.tool} · ${ev.stationLabel || STATION_META[ev.station]?.label || ev.station || ''} · session ${ev.sessionID || 'local'} · +10 lore — click to find the teller`;
+    `<span class="xp">+10 XP</span>`;
+  row.title = `${ev.tool} · ${ev.stationLabel || STATION_META[ev.station]?.label || ev.station || ''} · session ${ev.sessionID || 'local'} · +10 XP — click to find the adventurer`;
   row._ev = ev;
   row._firstTs = ev.ts;
   row.dataset.session = ev.sessionID || 'local';
@@ -491,7 +491,7 @@ function addLogRow(ev, quiet = false) {
 function updateStats() {
   const a = agents.size;
   const e = events.length;
-  statsEl.textContent = `${a} teller${a === 1 ? '' : 's'} · ${e} chapter${e === 1 ? '' : 's'}`;
+  statsEl.textContent = `${a} adventurer${a === 1 ? '' : 's'} · ${e} deed${e === 1 ? '' : 's'}`;
   const idleNote = document.getElementById('idle-note');
   if (idleNote) idleNote.classList.toggle('hidden', a > 0);
 }
@@ -603,7 +603,7 @@ function connect() {
 function updateAmbienceButton() {
   const btn = document.getElementById('ambience-btn');
   if (!btn) return;
-  btn.textContent = ambience.on ? '♪ Hearth Ambience on' : '♪ Hearth Ambience off';
+  btn.textContent = ambience.on ? '♪ Ambience on' : '♪ Ambience off';
   btn.classList.toggle('active', ambience.on);
 }
 
@@ -629,7 +629,7 @@ function renderJournal(data, body, sub) {
   if (todayBtn) todayBtn.disabled = isToday;
   
   if (!total) {
-    body.innerHTML = '<p class="journal-loading">No chapters recorded for this day. The chronicle is silent.</p>';
+    body.innerHTML = '<p class="journal-loading">No deeds recorded for this day. The journal is empty.</p>';
     return;
   }
   
@@ -637,7 +637,7 @@ function renderJournal(data, body, sub) {
   const tools = (data.tools || []).slice(0, 5).map((t) => `${esc(t.name)} ×${t.count}`).join(', ');
   const stations = (data.stations || []).map((s) => `${esc(s.label)} (${s.count})`).join(' · ');
   const xpEarned = data.xpEarned || total * 10;
-  const summary = `The chronicle records <b>${total}</b> chapter${total === 1 ? '' : 's'} (+${xpEarned} lore) told by <b>${sessions.length}</b> teller${sessions.length === 1 ? '' : 's'}, between ${esc(formatClock(data.firstTs))} and ${esc(formatClock(data.lastTs))}.`;
+  const summary = `The journal records <b>${total}</b> deed${total === 1 ? '' : 's'} (+${xpEarned} XP) told by <b>${sessions.length}</b> adventurer${sessions.length === 1 ? '' : 's'}, between ${esc(formatClock(data.firstTs))} and ${esc(formatClock(data.lastTs))}.`;
   
   // Stats section
   const statsHtml = renderArchiveStats(data);
@@ -647,7 +647,7 @@ function renderJournal(data, body, sub) {
     `<span class="jdot" style="background:${esc(ev.stationColor || '#94a3b8')}"></span>` +
     `<span class="js">${esc(shortSession(ev.sessionID))}</span>` +
     `<span class="jn">${esc(ev.tool)}</span>` +
-    `<span class="jxp">+10 lore</span></div>`).join('');
+    `<span class="jxp">+10 XP</span></div>`).join('');
   
   body.innerHTML =
     `<p class="journal-summary">${summary}</p>` +
@@ -713,7 +713,7 @@ async function openJournal(date) {
   
   archiveDate = date ? new Date(date) : new Date();
   modal.classList.remove('hidden');
-  body.innerHTML = '<p class="journal-loading">Unrolling the parchment…</p>';
+  body.innerHTML = '<p class="journal-loading">Loading the journal…</p>';
   
   try {
     const dateKey = archiveDate.toISOString().split('T')[0];
@@ -722,7 +722,7 @@ async function openJournal(date) {
     const data = await res.json();
     renderJournal(data, body, sub);
   } catch (err) {
-    body.innerHTML = `<p class="journal-loading">Could not read the chronicle (${esc(err.message)}).</p>`;
+    body.innerHTML = `<p class="journal-loading">Could not read the journal (${esc(err.message)}).</p>`;
   }
 }
 

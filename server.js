@@ -20,7 +20,7 @@ const MAX_STORED_EVENTS = 200;
 const MAX_LOG_BYTES = 1024 * 1024;
 const OPENCODE_DB = process.env.OPENCODE_DB || path.join(process.env.HOME || '', '.local/share/opencode/opencode.db');
 const XP_PER_EVENT = 10;
-const GUILD_TITLES = ['Apprentice', 'Journeyman', 'Adept', 'Runesmith', 'Arcanist', 'Master Teller', 'Mythbound'];
+const GUILD_TITLES = ['Novice', 'Apprentice', 'Adept', 'Artificer', 'Runesmith', 'Arcanist', 'Grandmaster', 'Mythbound'];
 
 // Guild progression: each tool call is a deed worth XP.
 function xpForLevel(level) {

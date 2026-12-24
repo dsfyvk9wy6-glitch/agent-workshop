@@ -3,18 +3,27 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>The Workshop — Fireside Chronicle</title>
+  <title>The Workshop — Guild Hall</title>
   <style>
     :root {
-      --bg: #1a1a1a;
-      --panel: rgba(42, 42, 42, 0.85);
-      --cream: #e8e8e8;
-      --parchment: #d4d4d4;
-      --muted: rgba(160, 160, 160, 0.65);
-      --accent: #f4d03f;
-      --accent-bright: #fbda6a;
+      --bg: #0e1118;
+      --panel: #151a24;
+      --panel-2: #1a2130;
+      --panel-3: #10141d;
+      --line: rgba(148, 163, 184, 0.14);
+      --line-soft: rgba(148, 163, 184, 0.08);
+      --cream: #e7ebf3;
+      --parchment: #c9d2e0;
+      --muted: #8b93a7;
+      --accent: #f2c14e;
+      --accent-bright: #ffd97a;
+      --teal: #2dd4bf;
+      --green: #34d399;
+      --blue: #60a5fa;
+      --pink: #ec4899;
+      --red: #f87171;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --serif: 'Palatino', Palatino Linotype, 'Book Antiqua', Georgia, serif;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     }
 
     * { box-sizing: border-box; }
@@ -25,7 +34,7 @@
       background: var(--bg);
       color: var(--cream);
       overflow: hidden;
-      font-family: var(--serif);
+      font-family: var(--sans);
       -webkit-font-smoothing: antialiased;
     }
 
@@ -49,7 +58,7 @@
       min-width: 0;
       min-height: 0;
       overflow: hidden;
-      background: #120c07;
+      background: #0a0d13;
     }
 
     #room {
@@ -76,16 +85,16 @@
       align-items: center;
       gap: 9px;
       padding: 7px 14px;
-      border-radius: 8px;
-      background: linear-gradient(180deg, rgba(29, 21, 16, 0.82), rgba(10, 8, 12, 0.78));
-      border: 1px solid rgba(226, 180, 92, 0.34);
-      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 226, 160, 0.08);
+      border-radius: 9px;
+      background: rgba(14, 17, 24, 0.82);
+      border: 1px solid rgba(242, 193, 78, 0.3);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
       backdrop-filter: blur(8px);
       font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.14em;
       text-transform: uppercase;
-      color: rgba(243, 228, 197, 0.86);
+      color: rgba(231, 235, 243, 0.88);
     }
 
     .brand-dot {
@@ -93,7 +102,7 @@
       height: 7px;
       border-radius: 50%;
       background: var(--accent);
-      box-shadow: 0 0 10px rgba(228, 180, 92, 0.85);
+      box-shadow: 0 0 10px rgba(242, 193, 78, 0.85);
     }
 
     #show-log {
@@ -102,17 +111,17 @@
       align-items: center;
       gap: 6px;
       padding: 8px 14px;
-      border-radius: 8px;
-      border: 1px solid rgba(226, 180, 92, 0.38);
-      background: linear-gradient(180deg, rgba(29, 21, 16, 0.85), rgba(10, 8, 12, 0.8));
+      border-radius: 9px;
+      border: 1px solid rgba(242, 193, 78, 0.35);
+      background: rgba(14, 17, 24, 0.85);
       color: var(--parchment);
-      font: 700 11.5px var(--serif);
+      font: 700 11.5px var(--sans);
       letter-spacing: 0.05em;
       backdrop-filter: blur(8px);
       cursor: pointer;
     }
 
-    #show-log:hover { background: rgba(40, 28, 18, 0.92); color: #fff; }
+    #show-log:hover { background: rgba(26, 33, 48, 0.95); color: #fff; }
 
     #app.log-hidden #show-log { display: inline-flex; }
 
@@ -123,9 +132,9 @@
       transform: translateX(-50%);
       padding: 9px 18px;
       border-radius: 999px;
-      background: rgba(10, 8, 14, 0.72);
-      border: 1px solid rgba(226, 180, 92, 0.22);
-      color: rgba(232, 213, 173, 0.75);
+      background: rgba(14, 17, 24, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      color: rgba(201, 210, 224, 0.8);
       font-size: 13px;
       font-style: italic;
       backdrop-filter: blur(8px);
@@ -142,11 +151,9 @@
       flex-direction: column;
       min-width: 0;
       min-height: 0;
-      background:
-        radial-gradient(120% 40% at 50% 0%, rgba(226, 180, 92, 0.08), transparent 65%),
-        linear-gradient(180deg, var(--panel-top) 0%, var(--panel-mid) 45%, var(--panel-bottom) 100%);
+      background: linear-gradient(180deg, var(--panel-2) 0%, var(--panel) 40%, var(--panel-3) 100%);
       border-left: 1px solid var(--line);
-      box-shadow: inset 1px 0 0 rgba(255, 226, 160, 0.05);
+      box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.03);
     }
 
     #log-header {
@@ -164,8 +171,8 @@
     .eyebrow {
       font-family: var(--mono);
       font-size: 9px;
-      letter-spacing: 0.2em;
-      color: rgba(228, 180, 92, 0.86);
+      letter-spacing: 0.22em;
+      color: rgba(242, 193, 78, 0.9);
       font-weight: 700;
       margin-bottom: 4px;
       text-transform: uppercase;
@@ -174,10 +181,10 @@
     h1 {
       margin: 0;
       font-size: 23px;
-      font-weight: 700;
-      letter-spacing: 0.01em;
-      color: #fbf1dc;
-      text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6), 0 0 18px rgba(228, 180, 92, 0.12);
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      color: #f5f7fb;
+      text-shadow: 0 1px 0 rgba(0, 0, 0, 0.5);
       line-height: 1.12;
     }
 
@@ -185,25 +192,26 @@
       margin-top: 3px;
       font-size: 11.5px;
       font-style: italic;
-      color: rgba(221, 204, 172, 0.55);
+      color: var(--muted);
     }
 
     .icon-btn {
       appearance: none;
-      background: rgba(255, 255, 255, 0.035);
+      background: rgba(255, 255, 255, 0.04);
       border: 1px solid var(--line);
       color: var(--muted);
       width: 28px;
       height: 28px;
-      border-radius: 7px;
+      border-radius: 8px;
       cursor: pointer;
       font-size: 16px;
       line-height: 1;
       flex: none;
-      font-family: var(--serif);
+      font-family: var(--sans);
+      transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
     }
 
-    .icon-btn:hover { color: var(--cream); background: rgba(226, 180, 92, 0.12); }
+    .icon-btn:hover { color: var(--cream); background: rgba(96, 165, 250, 0.12); border-color: rgba(96, 165, 250, 0.3); }
 
     .status-row {
       display: flex;
@@ -223,8 +231,8 @@
       letter-spacing: 0.04em;
       padding: 3px 9px;
       border-radius: 999px;
-      border: 1px solid rgba(52, 211, 153, 0.24);
-      background: rgba(16, 185, 129, 0.07);
+      border: 1px solid rgba(52, 211, 153, 0.28);
+      background: rgba(52, 211, 153, 0.08);
       color: #a7f3d0;
     }
 
@@ -232,19 +240,19 @@
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: #34d399;
+      background: var(--green);
       box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
     }
 
     .status-pill.connecting {
       color: #fde68a;
-      border-color: rgba(251, 191, 36, 0.28);
-      background: rgba(251, 191, 36, 0.06);
+      border-color: rgba(251, 191, 36, 0.3);
+      background: rgba(251, 191, 36, 0.07);
     }
     .status-pill.connecting i { background: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, 0.7); animation: pulse 1s infinite; }
 
-    .status-pill.offline { color: #fca5a5; border-color: rgba(248, 113, 113, 0.25); background: rgba(248, 113, 113, 0.06); }
-    .status-pill.offline i { background: #f87171; box-shadow: none; animation: none; }
+    .status-pill.offline { color: #fca5a5; border-color: rgba(248, 113, 113, 0.28); background: rgba(248, 113, 113, 0.07); }
+    .status-pill.offline i { background: var(--red); box-shadow: none; animation: none; }
 
     @keyframes pulse { 50% { opacity: 0.35; } }
 
@@ -256,14 +264,15 @@
       font-style: italic;
     }
 
-    /* --- Guild / RPG character card --- */
+    /* --- Adventurer card (trainer-card style) --- */
     #guild-card {
       margin: 12px 14px 0;
-      padding: 11px 13px 12px;
-      border-radius: 11px;
-      border: 1px solid rgba(226, 180, 92, 0.26);
-      background: linear-gradient(180deg, rgba(228, 180, 92, 0.11) 0%, rgba(20, 14, 10, 0.55) 55%, rgba(8, 7, 12, 0.5) 100%);
-      box-shadow: inset 0 1px 0 rgba(255, 226, 160, 0.09), 0 6px 18px rgba(0, 0, 0, 0.25);
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(242, 193, 78, 0.24);
+      background:
+        linear-gradient(180deg, rgba(242, 193, 78, 0.08) 0%, rgba(21, 26, 36, 0.6) 55%, rgba(14, 17, 24, 0.55) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.3);
     }
 
     #guild-card.level-up {
@@ -271,9 +280,9 @@
     }
 
     @keyframes levelUp {
-      0% { box-shadow: inset 0 1px 0 rgba(255, 226, 160, 0.09), 0 0 0 0 rgba(251, 217, 138, 0.55); }
-      35% { box-shadow: inset 0 1px 0 rgba(255, 226, 160, 0.2), 0 0 0 3px rgba(251, 217, 138, 0.38), 0 0 28px rgba(251, 217, 138, 0.35); }
-      100% { box-shadow: inset 0 1px 0 rgba(255, 226, 160, 0.09), 0 0 0 0 rgba(251, 217, 138, 0); }
+      0% { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 0 rgba(255, 217, 122, 0.55); }
+      35% { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 3px rgba(255, 217, 122, 0.38), 0 0 28px rgba(255, 217, 122, 0.35); }
+      100% { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 0 rgba(255, 217, 122, 0); }
     }
 
     .guild-rank-row {
@@ -286,17 +295,18 @@
     .guild-rank-label {
       font-family: var(--mono);
       font-size: 8.5px;
-      letter-spacing: 0.16em;
+      letter-spacing: 0.18em;
       text-transform: uppercase;
-      color: rgba(228, 180, 92, 0.72);
+      color: rgba(242, 193, 78, 0.78);
+      font-weight: 700;
     }
 
     .guild-title {
       font-size: 15px;
-      font-weight: 700;
-      color: #fbe7b5;
-      letter-spacing: 0.02em;
-      text-shadow: 0 0 14px rgba(251, 217, 138, 0.25);
+      font-weight: 800;
+      color: #ffe9b3;
+      letter-spacing: 0.01em;
+      text-shadow: 0 0 14px rgba(255, 217, 122, 0.25);
     }
 
     .guild-level-line {
@@ -311,7 +321,7 @@
       font-family: var(--mono);
       font-size: 10px;
       font-weight: 700;
-      color: #fbd98a;
+      color: var(--accent-bright);
     }
 
     .guild-xp {
@@ -325,8 +335,8 @@
       height: 8px;
       margin-top: 5px;
       border-radius: 4px;
-      background: rgba(0, 0, 0, 0.5);
-      border: 1px solid rgba(226, 180, 92, 0.22);
+      background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(242, 193, 78, 0.2);
       overflow: hidden;
     }
 
@@ -334,8 +344,8 @@
       height: 100%;
       width: 0%;
       border-radius: 3px;
-      background: linear-gradient(90deg, #9a6a1f 0%, #e4b45c 55%, #fde2a0 100%);
-      box-shadow: 0 0 12px rgba(251, 217, 138, 0.55);
+      background: linear-gradient(90deg, #a87b1f 0%, #f2c14e 55%, #ffe9b3 100%);
+      box-shadow: 0 0 12px rgba(255, 217, 122, 0.55);
       transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
@@ -352,17 +362,17 @@
       justify-content: center;
       gap: 5px;
       padding: 4px 6px;
-      border-radius: 6px;
-      border: 1px solid rgba(255, 255, 255, 0.07);
-      background: rgba(0, 0, 0, 0.26);
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(0, 0, 0, 0.28);
       font-family: var(--mono);
       font-size: 9.5px;
-      color: rgba(232, 213, 173, 0.82);
+      color: rgba(201, 210, 224, 0.85);
       white-space: nowrap;
     }
 
-    .vault-chip.mana { color: #b7d4ff; border-color: rgba(96, 165, 250, 0.22); }
-    .vault-chip.gold { color: #fbd98a; border-color: rgba(228, 180, 92, 0.26); }
+    .vault-chip.mana { color: #bcd7ff; border-color: rgba(96, 165, 250, 0.26); }
+    .vault-chip.gold { color: #ffe9b3; border-color: rgba(242, 193, 78, 0.28); }
 
     .log-heading {
       display: flex;
@@ -372,14 +382,14 @@
       font-size: 12.5px;
       font-weight: 700;
       letter-spacing: 0.04em;
-      color: rgba(243, 228, 197, 0.82);
+      color: rgba(231, 235, 243, 0.85);
     }
 
     .log-hint {
       font-family: var(--mono);
       font-size: 8.5px;
       letter-spacing: 0.04em;
-      color: rgba(221, 204, 172, 0.42);
+      color: rgba(139, 147, 167, 0.75);
     }
 
     .log-scroll {
@@ -389,7 +399,7 @@
       overflow-y: auto;
       overflow-x: hidden;
       scrollbar-width: thin;
-      scrollbar-color: rgba(226, 180, 92, 0.25) transparent;
+      scrollbar-color: rgba(242, 193, 78, 0.25) transparent;
     }
 
     .log-list {
@@ -404,21 +414,27 @@
       column-gap: 7px;
       align-items: center;
       padding: 6px 8px;
-      border-radius: 7px;
+      border-radius: 8px;
       font-size: 12px;
       animation: rowIn 0.35s ease;
     }
 
     .log-row.quiet { animation: none; }
-    .log-row:hover { background: rgba(226, 180, 92, 0.06); }
+    .log-row:hover { background: rgba(96, 165, 250, 0.07); }
 
     @keyframes rowIn {
-      from { opacity: 0; transform: translateY(-5px); background: rgba(251, 217, 138, 0.14); }
+      from { opacity: 0; transform: translateY(-5px); background: rgba(255, 217, 122, 0.14); }
       to { opacity: 1; transform: translateY(0); background: transparent; }
     }
 
+    @keyframes rowBump {
+      0% { background: rgba(255, 217, 122, 0.18); }
+      100% { background: transparent; }
+    }
+    .log-row.rowBump { animation: rowBump 0.8s ease; }
+
     .log-row .t {
-      color: rgba(203, 189, 163, 0.62);
+      color: rgba(139, 147, 167, 0.8);
       font-family: var(--mono);
       font-size: 10px;
       font-variant-numeric: tabular-nums;
@@ -433,7 +449,7 @@
     }
 
     .log-row .sess {
-      color: rgba(203, 213, 225, 0.5);
+      color: rgba(148, 163, 184, 0.55);
       font-family: var(--mono);
       font-size: 10px;
       overflow: hidden;
@@ -442,7 +458,7 @@
     }
 
     .log-row .tool {
-      color: #f1e5cd;
+      color: #eef1f7;
       font-family: var(--mono);
       font-size: 11px;
       overflow: hidden;
@@ -451,11 +467,37 @@
     }
 
     .log-row .xp {
-      color: rgba(251, 217, 138, 0.78);
+      color: rgba(255, 217, 122, 0.85);
       font-family: var(--mono);
       font-size: 8.5px;
       letter-spacing: 0.02em;
       white-space: nowrap;
+    }
+
+    .log-row .count {
+      font-family: var(--mono);
+      font-size: 8.5px;
+      color: #0e1118;
+      background: var(--accent);
+      border-radius: 999px;
+      padding: 1px 6px;
+      font-weight: 700;
+      margin-left: 5px;
+    }
+
+    .log-row.collapsed { opacity: 0.92; }
+
+    .log-detail {
+      grid-column: 1 / -1;
+      margin: 2px 0 4px 69px;
+      padding: 5px 9px;
+      border-left: 2px solid rgba(242, 193, 78, 0.4);
+      background: rgba(0, 0, 0, 0.22);
+      border-radius: 0 7px 7px 0;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: rgba(201, 210, 224, 0.8);
+      line-height: 1.5;
     }
 
     .log-empty {
@@ -473,55 +515,55 @@
     }
 
     .log-empty.hidden { display: none; }
-
-/* Legibility: canvas tooltip overlay */
-.canvas-tip {
-  position: absolute;
-  z-index: 6;
-  max-width: 240px;
-  padding: 9px 12px;
-  border-radius: 9px;
-  background: linear-gradient(180deg, rgba(24, 18, 14, 0.94), rgba(10, 8, 12, 0.92));
-  border: 1px solid rgba(226, 180, 92, 0.35);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 226, 160, 0.08);
-  backdrop-filter: blur(6px);
-  pointer-events: none;
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-
-.canvas-tip.hidden { display: none; }
-.canvas-tip .tip-who {
-  font-weight: 700;
-  color: #fbe7b5;
-  font-size: 12px;
-  letter-spacing: 0.02em;
-}
-.canvas-tip .tip-what {
-  color: rgba(243, 228, 197, 0.85);
-  margin-top: 2px;
-}
-.canvas-tip .tip-what code {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: #fbd98a;
-}
-.canvas-tip .tip-hint {
-  margin-top: 4px;
-  font-family: var(--mono);
-  font-size: 9.5px;
-  letter-spacing: 0.04em;
-  color: rgba(221, 204, 172, 0.55);
-  text-transform: uppercase;
-}
     .log-empty-icon { font-size: 28px; margin-bottom: 4px; opacity: 0.9; }
-    .log-empty p { margin: 0; font-size: 13.5px; color: rgba(243, 228, 197, 0.82); font-weight: 700; }
+    .log-empty p { margin: 0; font-size: 13.5px; color: rgba(231, 235, 243, 0.85); font-weight: 700; }
     .log-empty span { font-size: 11.5px; line-height: 1.5; max-width: 230px; font-style: italic; }
+
+    /* Legibility: canvas tooltip overlay */
+    .canvas-tip {
+      position: absolute;
+      z-index: 6;
+      max-width: 240px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: rgba(16, 20, 29, 0.95);
+      border: 1px solid rgba(242, 193, 78, 0.3);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+
+    .canvas-tip.hidden { display: none; }
+    .canvas-tip .tip-who {
+      font-weight: 700;
+      color: #ffe9b3;
+      font-size: 12px;
+      letter-spacing: 0.02em;
+    }
+    .canvas-tip .tip-what {
+      color: rgba(231, 235, 243, 0.88);
+      margin-top: 2px;
+    }
+    .canvas-tip .tip-what code {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--accent-bright);
+    }
+    .canvas-tip .tip-hint {
+      margin-top: 4px;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.04em;
+      color: rgba(139, 147, 167, 0.8);
+      text-transform: uppercase;
+    }
 
     #log-footer {
       padding: 10px 12px;
       border-top: 1px solid var(--line);
-      background: rgba(0, 0, 0, 0.18);
+      background: rgba(0, 0, 0, 0.2);
     }
 
     .footer-actions {
@@ -534,11 +576,11 @@
       appearance: none;
       flex: 1;
       padding: 8px 8px;
-      border-radius: 8px;
-      border: 1px solid rgba(226, 180, 92, 0.22);
-      background: linear-gradient(180deg, rgba(226, 180, 92, 0.08), rgba(0, 0, 0, 0.22));
-      color: rgba(243, 228, 197, 0.85);
-      font: 700 11px var(--serif);
+      border-radius: 9px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(0, 0, 0, 0.22));
+      color: rgba(231, 235, 243, 0.88);
+      font: 700 11px var(--sans);
       letter-spacing: 0.02em;
       cursor: pointer;
       white-space: nowrap;
@@ -546,20 +588,20 @@
     }
 
     .footer-btn:hover {
-      background: rgba(226, 180, 92, 0.16);
+      background: rgba(96, 165, 250, 0.14);
       color: #fff;
-      border-color: rgba(226, 180, 92, 0.45);
-      box-shadow: 0 0 14px rgba(228, 180, 92, 0.15);
+      border-color: rgba(96, 165, 250, 0.4);
+      box-shadow: 0 0 14px rgba(96, 165, 250, 0.12);
     }
 
     .footer-btn.active {
-      border-color: rgba(251, 217, 138, 0.6);
-      color: #fde8b5;
-      background: rgba(226, 180, 92, 0.16);
-      box-shadow: inset 0 0 12px rgba(251, 217, 138, 0.12);
+      border-color: rgba(255, 217, 122, 0.6);
+      color: #ffe9b3;
+      background: rgba(242, 193, 78, 0.14);
+      box-shadow: inset 0 0 12px rgba(255, 217, 122, 0.1);
     }
 
-    /* --- Chronicle modal --- */
+    /* --- Quest journal modal --- */
     .modal {
       position: fixed;
       inset: 0;
@@ -568,7 +610,7 @@
       align-items: center;
       justify-content: center;
       padding: 22px;
-      background: rgba(3, 4, 10, 0.78);
+      background: rgba(5, 7, 12, 0.8);
       backdrop-filter: blur(5px);
     }
 
@@ -579,12 +621,10 @@
       max-height: min(78vh, 660px);
       display: flex;
       flex-direction: column;
-      background:
-        radial-gradient(90% 35% at 50% 0%, rgba(226, 180, 92, 0.12), transparent 70%),
-        linear-gradient(180deg, #1b1418 0%, #100c12 100%);
-      border: 1px solid rgba(226, 180, 92, 0.34);
+      background: linear-gradient(180deg, var(--panel-2) 0%, var(--panel-3) 100%);
+      border: 1px solid rgba(242, 193, 78, 0.28);
       border-radius: 14px;
-      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 226, 160, 0.08);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
       overflow: hidden;
     }
 
@@ -600,8 +640,9 @@
     .modal-head h2 {
       margin: 0;
       font-size: 22px;
-      letter-spacing: 0.01em;
-      color: #fbf1dc;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      color: #f5f7fb;
     }
 
     .modal-date {
@@ -612,142 +653,24 @@
       font-style: italic;
     }
 
+    .modal-actions {
+      display: flex;
+      gap: 6px;
+      flex: none;
+    }
+
     .modal-body {
       padding: 16px 20px 20px;
       overflow-y: auto;
       font-size: 13.5px;
       line-height: 1.55;
-      color: rgba(243, 228, 197, 0.88);
-    }
-
-    .modal-actions {
-      display: flex;
-      gap: 6px;
-      align-items: center;
-    }
-
-    .modal-actions .icon-btn {
-      width: 32px;
-      height: 32px;
-      font-size: 18px;
-    }
-
-    .modal-actions .icon-btn:disabled {
-      opacity: 0.35;
-      cursor: not-allowed;
+      color: rgba(231, 235, 243, 0.9);
     }
 
     .journal-summary { margin: 0 0 10px; }
-    .journal-line { margin: 0 0 6px; color: rgba(226, 213, 190, 0.78); font-size: 12.5px; }
-    .journal-line b { color: #fbd98a; font-weight: 700; }
+    .journal-line { margin: 0 0 6px; color: rgba(201, 210, 224, 0.82); font-size: 12.5px; }
+    .journal-line b { color: var(--accent-bright); font-weight: 700; }
     .journal-loading { margin: 8px 0; color: var(--muted); font-style: italic; }
-
-    /* --- Archive stats visualization --- */
-    .archive-stats {
-      margin: 16px 0;
-      padding: 14px;
-      background: rgba(0, 0, 0, 0.25);
-      border: 1px solid rgba(226, 180, 92, 0.18);
-      border-radius: 10px;
-    }
-
-    .stats-section {
-      margin-bottom: 14px;
-    }
-
-    .stats-section:last-child {
-      margin-bottom: 0;
-    }
-
-    .stats-section h4 {
-      margin: 0 0 8px;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      color: rgba(243, 228, 197, 0.85);
-      text-transform: uppercase;
-    }
-
-    .stats-bars {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .stat-bar {
-      display: grid;
-      grid-template-columns: 120px 1fr 40px;
-      gap: 8px;
-      align-items: center;
-      font-size: 11px;
-    }
-
-    .bar-label {
-      color: rgba(226, 213, 190, 0.75);
-      font-family: var(--mono);
-      font-size: 10.5px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .bar-track {
-      height: 14px;
-      background: rgba(0, 0, 0, 0.35);
-      border-radius: 3px;
-      overflow: hidden;
-      border: 1px solid rgba(226, 180, 92, 0.12);
-    }
-
-    .bar-fill {
-      height: 100%;
-      background: linear-gradient(90deg, #9a6a1f 0%, #e4b45c 55%, #fde2a0 100%);
-      box-shadow: 0 0 8px rgba(251, 217, 138, 0.4);
-      transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    .bar-fill.station {
-      background: linear-gradient(90deg, #1e5f8e 0%, #3b82f6 55%, #93c5fd 100%);
-      box-shadow: 0 0 8px rgba(59, 130, 246, 0.4);
-    }
-
-    .bar-count {
-      color: rgba(251, 217, 138, 0.85);
-      font-family: var(--mono);
-      font-size: 10px;
-      text-align: right;
-    }
-
-    .hour-chart {
-      display: flex;
-      align-items: flex-end;
-      gap: 2px;
-      height: 60px;
-      padding: 4px 0;
-    }
-
-    .hour-bar {
-      flex: 1;
-      min-height: 2px;
-      background: linear-gradient(180deg, #fde2a0 0%, #e4b45c 100%);
-      border-radius: 2px 2px 0 0;
-      box-shadow: 0 0 6px rgba(251, 217, 138, 0.3);
-      transition: height 0.3s ease;
-    }
-
-    .hour-bar:hover {
-      background: linear-gradient(180deg, #fff5d8 0%, #fbd98a 100%);
-      box-shadow: 0 0 10px rgba(251, 217, 138, 0.6);
-    }
-
-    .hour-labels {
-      display: flex;
-      justify-content: space-between;
-      margin-top: 4px;
-      font-family: var(--mono);
-      font-size: 9px;
-      color: rgba(226, 213, 190, 0.5);
-    }
 
     .journal-timeline {
       margin-top: 14px;
@@ -764,16 +687,57 @@
       align-items: center;
       column-gap: 8px;
       padding: 4px 6px;
-      border-radius: 6px;
+      border-radius: 7px;
       font-size: 11.5px;
     }
 
-    .journal-row:hover { background: rgba(226, 180, 92, 0.06); }
-    .journal-row .jt { color: rgba(203, 189, 163, 0.68); font-family: var(--mono); font-size: 10px; }
+    .journal-row:hover { background: rgba(96, 165, 250, 0.07); }
+    .journal-row .jt { color: rgba(139, 147, 167, 0.85); font-family: var(--mono); font-size: 10px; }
     .journal-row .jdot { width: 7px; height: 7px; border-radius: 50%; justify-self: center; }
-    .journal-row .js { color: rgba(203, 213, 225, 0.55); font-family: var(--mono); font-size: 10px; }
-    .journal-row .jn { color: #f1e5cd; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .journal-row .jxp { color: rgba(251, 217, 138, 0.72); font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.02em; }
+    .journal-row .js { color: rgba(148, 163, 184, 0.6); font-family: var(--mono); font-size: 10px; }
+    .journal-row .jn { color: #eef1f7; font-family: var(--mono); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .journal-row .jxp { color: rgba(255, 217, 122, 0.8); font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.02em; }
+
+    /* Journal stat bars */
+    .stat-bar {
+      display: grid;
+      grid-template-columns: 110px minmax(0, 1fr) 30px;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 0;
+      font-size: 11px;
+    }
+    .stat-bar .bar-label {
+      color: rgba(201, 210, 224, 0.85);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .stat-bar .bar-track {
+      height: 7px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--line-soft);
+      overflow: hidden;
+    }
+    .stat-bar .bar-fill {
+      height: 100%;
+      border-radius: 3px;
+      background: linear-gradient(90deg, #a87b1f, #f2c14e);
+      box-shadow: 0 0 8px rgba(242, 193, 78, 0.4);
+    }
+    .stat-bar .bar-fill.station {
+      background: linear-gradient(90deg, #1d4ed8, #60a5fa);
+      box-shadow: 0 0 8px rgba(96, 165, 250, 0.4);
+    }
+    .stat-bar .bar-count {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      text-align: right;
+    }
 
     @media (max-width: 860px) {
       #app {
@@ -791,51 +755,51 @@
 <body>
   <div id="app">
     <main id="room-wrap">
-      <canvas id="room" aria-label="The Workshop — animated fireside workshop where tellers work at stations"></canvas>
+      <canvas id="room" aria-label="The Workshop — animated guild hall where adventurers work at stations"></canvas>
       <div id="hud">
-        <div class="brand-chip"><span class="brand-dot"></span><span>🕯 The Workshop · Fireside</span></div>
-        <button id="show-log" title="Show chronicle (L)">📖 Chronicle</button>
+        <div class="brand-chip"><span class="brand-dot"></span><span>⚔ The Workshop · Guild Hall</span></div>
+        <button id="show-log" title="Show quest log (L)">📜 Quest Log</button>
       </div>
-      <div id="idle-note">The hearth is quiet — awaiting the first chapter…</div>
+      <div id="idle-note">The hall is quiet — awaiting the first deed…</div>
     </main>
 
-    <aside id="log-panel" aria-label="Chronicle">
+    <aside id="log-panel" aria-label="Quest log">
       <header id="log-header">
         <div class="title-row">
           <div>
-            <div class="eyebrow">Fireside · Live Chronicle</div>
+            <div class="eyebrow">Adventurers Guild · Live</div>
             <h1>The Workshop</h1>
-            <div class="subtitle">Where the work becomes the tale</div>
+            <div class="subtitle">Where every deed becomes legend</div>
           </div>
-          <button id="hide-log" class="icon-btn" title="Hide chronicle (L)" aria-label="Hide chronicle">›</button>
+          <button id="hide-log" class="icon-btn" title="Hide quest log (L)" aria-label="Hide quest log">›</button>
         </div>
         <div class="status-row">
           <span id="ws-status" class="status-pill connecting"><i></i><span id="ws-status-text">connecting…</span></span>
-          <span id="stats" class="stats">0 tellers · 0 chapters</span>
+          <span id="stats" class="stats">0 adventurers · 0 deeds</span>
         </div>
 
-        <section id="guild-card" aria-label="Teller's path">
+        <section id="guild-card" aria-label="Adventurer's path">
           <div class="guild-rank-row">
-            <span class="guild-rank-label">🪶 Teller's Path</span>
-            <span id="guild-title" class="guild-title">Apprentice</span>
+            <span class="guild-rank-label">🛡 Adventurer's Path</span>
+            <span id="guild-title" class="guild-title">Novice</span>
           </div>
           <div class="guild-level-line">
             <span id="guild-level" class="guild-level">Lv. 1</span>
-            <span id="guild-xp" class="guild-xp">0 / 150 lore</span>
+            <span id="guild-xp" class="guild-xp">0 / 150 XP</span>
           </div>
-          <div class="xp-bar" title="Every chapter adds 10 lore to the tale">
+          <div class="xp-bar" title="Every deed earns +10 XP">
             <div id="guild-xp-fill"></div>
           </div>
           <div class="vault-row">
-            <span id="vault-mana" class="vault-chip mana" title="Tokens spent in sessions active today">✦ 0 ink</span>
+            <span id="vault-mana" class="vault-chip mana" title="Tokens spent in sessions active today">✦ 0 mana</span>
             <span id="vault-gold" class="vault-chip gold" title="API cost of sessions active today">◈ 0 gold</span>
           </div>
         </section>
       </header>
 
       <div class="log-heading">
-        <span>📖 The Chronicle</span>
-        <span class="log-hint">every chapter +10 lore</span>
+        <span>📜 Quest Log</span>
+        <span class="log-hint">every deed +10 XP</span>
       </div>
 
       <div class="log-scroll" id="log-scroll">
@@ -843,16 +807,16 @@
         <div id="canvas-tip" class="canvas-tip hidden" aria-hidden="true"></div>
         <div id="log-list" class="log-list"></div>
         <div id="log-empty" class="log-empty">
-          <div class="log-empty-icon">🕯️</div>
-          <p>No chapters yet.</p>
-          <span>Each tool call becomes a chapter in today's tale, adding +10 lore.</span>
+          <div class="log-empty-icon">⚔️</div>
+          <p>No deeds yet.</p>
+          <span>Every tool call becomes a deed in today's log, worth +10 XP.</span>
         </div>
       </div>
 
       <footer id="log-footer">
         <div class="footer-actions">
-          <button id="journal-btn" class="footer-btn" title="Today's chronicle">📖 Today's Tale</button>
-          <button id="ambience-btn" class="footer-btn" title="Generated hearth ambience">♪ Hearth Ambience off</button>
+          <button id="journal-btn" class="footer-btn" title="Today's quest log">📜 Today's Quest Log</button>
+          <button id="ambience-btn" class="footer-btn" title="Generated guild hall ambience">♪ Ambience off</button>
         </div>
       </footer>
     </aside>
@@ -862,15 +826,15 @@
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <div class="eyebrow">The Chronicle</div>
-          <h2 id="journal-title">Today's Chronicle</h2>
+          <div class="eyebrow">Quest Journal</div>
+          <h2 id="journal-title">Today's Quest Log</h2>
           <div id="journal-date" class="modal-date"></div>
         </div>
         <div class="modal-actions">
           <button id="archive-prev" class="icon-btn" title="Previous day" aria-label="Previous day">‹</button>
           <button id="archive-next" class="icon-btn" title="Next day" aria-label="Next day">›</button>
           <button id="archive-today" class="icon-btn" title="Today" aria-label="Jump to today">⌂</button>
-          <button id="journal-close" class="icon-btn" aria-label="Close chronicle">✕</button>
+          <button id="journal-close" class="icon-btn" aria-label="Close quest journal">✕</button>
         </div>
       </div>
       <div id="journal-body" class="modal-body"></div>

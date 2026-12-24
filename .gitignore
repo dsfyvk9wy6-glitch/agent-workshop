@@ -2,3 +2,4 @@ node_modules/
 data/activity.jsonl
 .DS_Store
 .tmp-*
+server.log
