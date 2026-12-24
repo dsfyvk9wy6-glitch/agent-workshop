@@ -617,6 +617,10 @@ function closeJournal() {
 
 let archiveDate = new Date();
 
+function archiveDateKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function renderJournal(data, body, sub) {
   const total = Number(data.total) || 0;
   if (sub) sub.textContent = data.date || '';
@@ -625,7 +629,7 @@ function renderJournal(data, body, sub) {
   const prevBtn = document.getElementById('archive-prev');
   const nextBtn = document.getElementById('archive-next');
   const todayBtn = document.getElementById('archive-today');
-  const isToday = new Date(data.dateKey).toDateString() === new Date().toDateString();
+  const isToday = data.dateKey === archiveDateKey(new Date());
   
   if (prevBtn) prevBtn.disabled = false;
   if (nextBtn) nextBtn.disabled = isToday;
@@ -719,7 +723,7 @@ async function openJournal(date) {
   body.innerHTML = '<p class="journal-loading">Loading the journal…</p>';
   
   try {
-    const dateKey = archiveDate.toISOString().split('T')[0];
+    const dateKey = archiveDateKey(archiveDate);
     const res = await fetch(`/api/archive?date=${dateKey}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();

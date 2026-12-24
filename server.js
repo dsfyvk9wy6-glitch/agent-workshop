@@ -519,10 +519,14 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/api/archive') {
     const dateParam = url.searchParams.get('date');
-    const targetDate = dateParam ? new Date(dateParam) : new Date();
-    if (isNaN(targetDate.getTime())) {
-      sendJson(res, 400, { ok: false, error: 'invalid date' });
-      return;
+    let targetDate = new Date();
+    if (dateParam) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateParam);
+      targetDate = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(NaN);
+      if (!m || targetDate.getFullYear() !== Number(m[1]) || targetDate.getMonth() !== Number(m[2]) - 1 || targetDate.getDate() !== Number(m[3])) {
+        sendJson(res, 400, { ok: false, error: 'invalid date' });
+        return;
+      }
     }
     sendJson(res, 200, buildArchive(targetDate));
     return;
