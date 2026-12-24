@@ -1,0 +1,14 @@
+{
+  "name": "agent-workshop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Workshop — a cozy live floor where agents move between stations as OpenCode makes tool calls, plus a simple activity log.",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,519 @@
+// The Workshop — single local server
+//
+// - Serves the static UI (index.html + src/workshop.js) on http://127.0.0.1:3000
+// - WebSocket at /ws broadcasts live tool events
+// - POST /tool accepts { tool, sessionID, callID } from the OpenCode plugin bridge
+// - Keeps a small rolling log in memory + data/activity.jsonl
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer, WebSocket } = require('ws');
+
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
+const ROOT = __dirname;
+const SRC_DIR = path.join(ROOT, 'src');
+const DATA_DIR = path.join(ROOT, 'data');
+const LOG_FILE = path.join(DATA_DIR, 'activity.jsonl');
+const MAX_STORED_EVENTS = 200;
+const MAX_LOG_BYTES = 1024 * 1024;
+const OPENCODE_DB = process.env.OPENCODE_DB || path.join(process.env.HOME || '', '.local/share/opencode/opencode.db');
+const XP_PER_EVENT = 10;
+const GUILD_TITLES = ['Apprentice', 'Journeyman', 'Adept', 'Runesmith', 'Arcanist', 'Guildmaster', 'Mythbound'];
+
+// Guild progression: each tool call is a deed worth XP.
+function xpForLevel(level) {
+  return (150 * (level - 1) * level) / 2;
+}
+
+let totalEventCount = 0;
+
+function guildState() {
+  const xp = totalEventCount * XP_PER_EVENT;
+  let level = 1;
+  while (level < 40 && xp >= xpForLevel(level + 1)) level++;
+  const floorXp = xpForLevel(level);
+  const nextXp = xpForLevel(level + 1);
+  return {
+    xp,
+    level,
+    title: GUILD_TITLES[Math.min(level - 1, GUILD_TITLES.length - 1)],
+    into: xp - floorXp,
+    need: nextXp - floorXp,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Tool → station mapping
+// ---------------------------------------------------------------------------
+
+const STATIONS = [
+  {
+    id: 'library',
+    label: "Sage's Library",
+    color: '#10b981',
+    patterns: ['read', 'grep', 'glob', 'list', 'ls', 'find', 'skill', 'todo', 'todowrite', 'task', 'subagent', 'agent', 'plan'],
+  },
+  {
+    id: 'code',
+    label: 'Runesmith Forge',
+    color: '#f59e0b',
+    patterns: ['edit', 'write', 'patch', 'apply_patch', 'multiedit', 'create', 'generate', 'image', 'video', 'artifact', 'render'],
+  },
+  {
+    id: 'browse',
+    label: 'Scrying Spire',
+    color: '#ec4899',
+    patterns: ['browse', 'webfetch', 'websearch', 'fetch', 'web', 'http', 'search'],
+  },
+  {
+    id: 'notion',
+    label: 'Owl Post',
+    color: '#3b82f6',
+    patterns: ['notion'],
+  },
+  {
+    id: 'ops',
+    label: 'Arcane Engine',
+    color: '#8b5cf6',
+    patterns: ['shell', 'bash', 'execute', 'command', 'run', 'cloudflare', 'deploy', 'worker', 'd1', 'r2', 'kv', 'dns', 'sql', 'sqlite', 'database', 'db', 'query', 'git', 'process', 'cron', 'schedule', 'automation'],
+  },
+];
+
+const DEFAULT_STATION = STATIONS.find((s) => s.id === 'code');
+
+function publicStations() {
+  return STATIONS.map(({ id, label, color }) => ({ id, label, color }));
+}
+
+function resolveStation(tool) {
+  const name = String(tool || '').toLowerCase();
+  if (!name) return DEFAULT_STATION;
+
+  // Exact match first.
+  for (const station of STATIONS) {
+    if (station.patterns.includes(name)) return station;
+  }
+
+  // Longest prefix match ("notion-search" → notion, "browse_eval" → browse).
+  let best = null;
+  for (const station of STATIONS) {
+    for (const pattern of station.patterns) {
+      const sep = name.startsWith(pattern + '_') || name.startsWith(pattern + '-') || name.startsWith(pattern + '.');
+      if ((sep || name.startsWith(pattern)) && (!best || pattern.length > best.length)) {
+        best = { station, length: pattern.length };
+      }
+    }
+  }
+  return best ? best.station : DEFAULT_STATION;
+}
+
+// ---------------------------------------------------------------------------
+// Event store
+// ---------------------------------------------------------------------------
+
+let recentEvents = [];
+let eventSeq = 0;
+
+function cleanText(value, fallback, maxLength) {
+  const text = String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
+  return text || fallback;
+}
+
+function normalizeStored(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.tool !== 'string') return null;
+  const station = STATIONS.find((s) => s.id === raw.station) || resolveStation(raw.tool);
+  return {
+    id: cleanText(raw.id, `${raw.ts}-${Math.random().toString(36).slice(2, 7)}`, 80),
+    tool: cleanText(raw.tool, 'unknown', 80),
+    sessionID: cleanText(raw.sessionID, 'local', 80),
+    callID: cleanText(raw.callID, '', 80),
+    ts: Number(raw.ts) || Date.now(),
+    station: station.id,
+    stationLabel: station.label,
+    stationColor: station.color,
+  };
+}
+
+function buildEvent(payload) {
+  const tool = cleanText(payload.tool, 'unknown', 80);
+  const sessionID = cleanText(payload.sessionID, 'local', 80);
+  const callID = cleanText(payload.callID, '', 80);
+  const station = resolveStation(tool);
+  eventSeq += 1;
+  return {
+    id: `${Date.now().toString(36)}-${eventSeq.toString(36)}`,
+    tool,
+    sessionID,
+    callID,
+    ts: Date.now(),
+    station: station.id,
+    stationLabel: station.label,
+    stationColor: station.color,
+  };
+}
+
+function loadRecentEvents() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(LOG_FILE)) return;
+    const stat = fs.statSync(LOG_FILE);
+    const raw = fs.readFileSync(LOG_FILE, 'utf8');
+    let lines = raw.split('\n').filter(Boolean);
+    totalEventCount = lines.length;
+    if (stat.size > MAX_LOG_BYTES && lines.length > 400) {
+      lines = lines.slice(-300);
+      fs.writeFileSync(LOG_FILE, lines.join('\n') + '\n');
+    }
+    const parsed = [];
+    for (const line of lines.slice(-600)) {
+      try {
+        const event = normalizeStored(JSON.parse(line));
+        if (event) parsed.push(event);
+      } catch {
+        // ignore corrupt line
+      }
+    }
+    recentEvents = parsed.slice(-MAX_STORED_EVENTS);
+  } catch (error) {
+    console.error(`[workshop] could not load log: ${error.message}`);
+    recentEvents = [];
+  }
+}
+
+function appendEventToFile(event) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFile(LOG_FILE, JSON.stringify(event) + '\n', () => {});
+  } catch {
+    // never let logging break the feed
+  }
+}
+
+function recordEvent(event) {
+  recentEvents.push(event);
+  if (recentEvents.length > MAX_STORED_EVENTS) recentEvents = recentEvents.slice(-MAX_STORED_EVENTS);
+  totalEventCount += 1;
+  appendEventToFile(event);
+  broadcast({ type: 'tool-event', event, guild: guildState() });
+  const time = new Date(event.ts).toLocaleTimeString('en-US', { hour12: false });
+  console.log(`[${time}] ${event.tool}  (${event.sessionID.slice(-6)})  → ${event.stationLabel}`);
+}
+
+// ---------------------------------------------------------------------------
+// Daily activity journal (plain recap from today's log)
+// ---------------------------------------------------------------------------
+
+function localDateKey(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function loadDayEvents(ts) {
+  const key = localDateKey(ts);
+  const byId = new Map();
+  try {
+    if (fs.existsSync(LOG_FILE)) {
+      const lines = fs.readFileSync(LOG_FILE, 'utf8').split('\n');
+      for (const line of lines) {
+        if (!line) continue;
+        try {
+          const ev = normalizeStored(JSON.parse(line));
+          if (ev && localDateKey(ev.ts) === key) byId.set(ev.id, ev);
+        } catch {
+          // ignore corrupt line
+        }
+      }
+    }
+  } catch {
+    // fall back to in-memory events
+  }
+  for (const ev of recentEvents) {
+    if (localDateKey(ev.ts) === key) byId.set(ev.id, ev);
+  }
+  return [...byId.values()].sort((a, b) => a.ts - b.ts);
+}
+
+function buildJournal() {
+  const events = loadDayEvents(Date.now());
+  const toolCounts = new Map();
+  const stationCounts = new Map();
+  const sessionSet = new Set();
+  for (const ev of events) {
+    toolCounts.set(ev.tool, (toolCounts.get(ev.tool) || 0) + 1);
+    const label = STATIONS.find((s) => s.id === ev.station)?.label || ev.stationLabel || ev.station;
+    stationCounts.set(label, (stationCounts.get(label) || 0) + 1);
+    if (ev.sessionID) sessionSet.add(ev.sessionID);
+  }
+  const now = Date.now();
+  const date = new Date();
+  return {
+    ok: true,
+    date: date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+    total: events.length,
+    firstTs: events.length ? events[0].ts : now,
+    lastTs: events.length ? events[events.length - 1].ts : now,
+    sessions: [...sessionSet],
+    tools: [...toolCounts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8),
+    stations: [...stationCounts.entries()]
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count),
+    events: events.slice(-400),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Party Vault — today's mana (tokens) and gold (API cost) from OpenCode's DB
+// ---------------------------------------------------------------------------
+
+function readVault() {
+  let db;
+  try {
+    if (!fs.existsSync(OPENCODE_DB)) return { ok: false, error: 'opencode.db not found' };
+    const { DatabaseSync } = require('node:sqlite');
+    db = new DatabaseSync(OPENCODE_DB, { readOnly: true });
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const row = db.prepare(`
+      SELECT COUNT(*) AS sessions,
+             COALESCE(SUM(tokens_input), 0) AS input,
+             COALESCE(SUM(tokens_output), 0) AS output,
+             COALESCE(SUM(tokens_reasoning), 0) AS reasoning,
+             COALESCE(SUM(tokens_cache_read), 0) AS cacheRead,
+             COALESCE(SUM(cost), 0) AS cost
+      FROM session_v2
+      WHERE time_updated >= ?
+    `).get(start) || {};
+    const input = Number(row.input) || 0;
+    const output = Number(row.output) || 0;
+    const reasoning = Number(row.reasoning) || 0;
+    return {
+      ok: true,
+      sessions: Number(row.sessions) || 0,
+      mana: input + output + reasoning,
+      tokens: { input, output, reasoning, cacheRead: Number(row.cacheRead) || 0 },
+      gold: Number(row.cost) || 0,
+      dayStart: start,
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket
+// ---------------------------------------------------------------------------
+
+const wss = new WebSocketServer({ noServer: true });
+
+function broadcast(message) {
+  const data = JSON.stringify(message);
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) client.send(data);
+  }
+}
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+  ws.on('close', () => {});
+  ws.on('error', () => {});
+  ws.send(JSON.stringify({
+    type: 'init',
+    events: recentEvents.slice(-MAX_STORED_EVENTS),
+    stations: publicStations(),
+    guild: guildState(),
+    now: Date.now(),
+  }));
+});
+
+setInterval(() => {
+  for (const client of wss.clients) {
+    if (client.isAlive === false) {
+      client.terminate();
+      continue;
+    }
+    client.isAlive = false;
+    try { client.ping(); } catch {}
+  }
+}, 30000).unref();
+
+// ---------------------------------------------------------------------------
+// Static files + HTTP API
+// ---------------------------------------------------------------------------
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function sendJson(res, status, body) {
+  const data = JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(data);
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(text);
+}
+
+function serveStatic(res, pathname) {
+  if (pathname === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  let rel = pathname === '/' ? '/index.html' : pathname;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rel);
+  } catch {
+    sendText(res, 400, 'Bad request');
+    return;
+  }
+
+  const filePath = path.normalize(path.join(ROOT, decoded));
+  const allowed = filePath === path.join(ROOT, 'index.html') || filePath.startsWith(SRC_DIR + path.sep);
+  if (!allowed) {
+    sendText(res, 404, 'Not found');
+    return;
+  }
+
+  fs.readFile(filePath, (error, buffer) => {
+    if (error) {
+      sendText(res, 404, 'Not found');
+      return;
+    }
+    const type = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+    res.end(buffer);
+  });
+}
+
+function handleToolPost(req, res) {
+  let size = 0;
+  const chunks = [];
+  req.on('data', (chunk) => {
+    size += chunk.length;
+    if (size > 64 * 1024) {
+      sendJson(res, 413, { ok: false, error: 'payload too large' });
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => {
+    if (req.destroyed) return;
+    let payload;
+    try {
+      payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'invalid json' });
+      return;
+    }
+    const event = buildEvent(payload);
+    recordEvent(event);
+    sendJson(res, 200, { ok: true, event });
+  });
+  req.on('error', () => {
+    if (!res.headersSent) sendJson(res, 400, { ok: false, error: 'bad request' });
+  });
+}
+
+const server = http.createServer((req, res) => {
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  } catch {
+    sendText(res, 400, 'Bad request');
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/health') {
+    sendJson(res, 200, {
+      status: 'ok',
+      service: 'agent-workshop',
+      clients: wss.clients.size,
+      events: recentEvents.length,
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/log') {
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 60, 1), 200);
+    sendJson(res, 200, { ok: true, events: recentEvents.slice(-limit) });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/journal') {
+    sendJson(res, 200, buildJournal());
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/vault') {
+    sendJson(res, 200, readVault());
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/tool') {
+    handleToolPost(req, res);
+    return;
+  }
+
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    serveStatic(res, url.pathname);
+    return;
+  }
+
+  sendText(res, 405, 'Method not allowed');
+});
+
+server.on('upgrade', (req, socket, head) => {
+  let pathname = '';
+  try {
+    pathname = new URL(req.url, 'http://localhost').pathname;
+  } catch {
+    socket.destroy();
+    return;
+  }
+  if (pathname !== '/ws') {
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+});
+
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`[workshop] port ${PORT} is already in use. Stop the other server or run PORT=3001 npm start.`);
+  } else {
+    console.error(`[workshop] server error: ${error.message}`);
+  }
+  process.exit(1);
+});
+
+loadRecentEvents();
+
+server.listen(PORT, HOST, () => {
+  console.log('');
+  console.log('  🛠  The Workshop is open');
+  console.log(`     http://${HOST}:${PORT}`);
+  console.log('');
+});
