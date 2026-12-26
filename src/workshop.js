@@ -1625,6 +1625,313 @@ function setupUI() {
   }
 }
 
+/* ==========================================================================
+   Command Post — OpenCode Session Integration
+   ========================================================================== */
+
+const cp = {
+  panel: null,
+  sessions: [],
+  selectedSessionId: null,
+  messages: [],
+  polling: null,
+  models: [],
+};
+
+function cpInit() {
+  cp.panel = document.getElementById('command-panel');
+  if (!cp.panel) return;
+
+  // Collapse/expand
+  document.getElementById('cp-collapse-btn')?.addEventListener('click', () => {
+    cp.panel.classList.add('is-collapsed');
+  });
+  document.getElementById('cp-expand-trigger')?.addEventListener('click', () => {
+    cp.panel.classList.remove('is-collapsed');
+  });
+
+  // Input form
+  const form = document.getElementById('cp-input-form');
+  const input = document.getElementById('cp-prompt-input');
+  const sendBtn = document.getElementById('cp-send-btn');
+  const interruptBtn = document.getElementById('cp-interrupt-btn');
+
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = input?.value?.trim();
+    if (!text || !cp.selectedSessionId) return;
+    cpSendPrompt(text);
+    if (input) input.value = '';
+  });
+
+  // Auto-resize textarea
+  input?.addEventListener('input', () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  });
+
+  // Enter to send (Shift+Enter for newline)
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      form?.dispatchEvent(new Event('submit'));
+    }
+  });
+
+  // Interrupt
+  interruptBtn?.addEventListener('click', () => {
+    if (cp.selectedSessionId) cpInterrupt();
+  });
+
+  // New session
+  document.getElementById('cp-new-session-btn')?.addEventListener('click', () => {
+    cpCreateSession();
+  });
+
+  // Load initial data
+  cpLoadSessions();
+  cpLoadModels();
+}
+
+async function cpLoadSessions() {
+  try {
+    const res = await fetch('/api/sessions');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    cp.sessions = data.data || data || [];
+    cpRenderSessions();
+  } catch (err) {
+    console.error('[CommandPost] Failed to load sessions:', err);
+    const emptyEl = document.getElementById('cp-sessions-empty');
+    if (emptyEl) {
+      emptyEl.querySelector('.cp-empty-text').textContent = 'Failed to load sessions';
+    }
+  }
+}
+
+function cpRenderSessions() {
+  const list = document.getElementById('cp-session-list');
+  if (!list) return;
+
+  // Group by project
+  const groups = {};
+  for (const s of cp.sessions) {
+    const proj = s.projectID || 'Unknown';
+    if (!groups[proj]) groups[proj] = [];
+    groups[proj].push(s);
+  }
+
+  let html = '';
+  for (const [proj, sessions] of Object.entries(groups)) {
+    html += `<div class="cp-project-group">`;
+    html += `<div class="cp-group-header">${proj.replace(/[^a-zA-Z0-9\s-]/g, '').substring(0, 30)}</div>`;
+    for (const s of sessions) {
+      const isSelected = s.id === cp.selectedSessionId;
+      const isBusy = s.time?.busy && s.time?.idle && s.time.busy > s.time.idle;
+      const modelId = s.model?.id?.split('/').pop() || 'unknown';
+      const title = s.title || 'Untitled Session';
+
+      html += `
+        <button type="button" class="cp-session-card ${isSelected ? 'is-selected' : ''}" 
+                data-session-id="${s.id}" aria-current="${isSelected}">
+          <div class="cp-session-top">
+            <span class="cp-status-dot ${isBusy ? 'is-busy' : 'is-idle'}" title="${isBusy ? 'Busy' : 'Idle'}">
+              ${isBusy ? '●' : '○'}
+            </span>
+            <span class="cp-session-title">${title}</span>
+          </div>
+          <div class="cp-session-meta">
+            <span class="cp-session-project">${proj}</span>
+            <span class="cp-model-badge">${modelId}</span>
+          </div>
+        </button>`;
+    }
+    html += `</div>`;
+  }
+
+  list.innerHTML = html || '<div class="cp-empty-state"><p class="cp-empty-text">No sessions found</p></div>';
+
+  // Attach click handlers
+  list.querySelectorAll('.cp-session-card').forEach(card => {
+    card.addEventListener('click', () => {
+      cpSelectSession(card.dataset.sessionId);
+    });
+  });
+}
+
+async function cpSelectSession(sessionId) {
+  cp.selectedSessionId = sessionId;
+  cpRenderSessions();
+
+  // Show conversation zone, hide empty state
+  const emptyState = document.getElementById('cp-empty-state');
+  const thread = document.getElementById('cp-message-thread');
+  if (emptyState) emptyState.classList.add('hidden');
+  if (thread) thread.classList.remove('hidden');
+
+  // Load messages
+  await cpLoadMessages(sessionId);
+
+  // Start polling for updates
+  if (cp.polling) clearInterval(cp.polling);
+  cp.polling = setInterval(() => cpLoadMessages(sessionId, true), 3000);
+}
+
+async function cpLoadMessages(sessionId, silent = false) {
+  try {
+    const res = await fetch(`/api/sessions/${sessionId}/messages`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    cp.messages = data.data || data || [];
+    if (!silent) cpRenderMessages();
+  } catch (err) {
+    console.error('[CommandPost] Failed to load messages:', err);
+  }
+}
+
+function cpRenderMessages() {
+  const thread = document.getElementById('cp-message-thread');
+  if (!thread) return;
+
+  let html = '';
+  for (const msg of cp.messages) {
+    if (msg.type === 'user') {
+      const text = msg.payload?.text || '';
+      const time = msg.time?.created ? new Date(msg.time.created).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      html += `
+        <article class="cp-message is-user">
+          <div class="cp-bubble">${text}</div>
+          <time class="cp-timestamp">${time}</time>
+        </article>`;
+    } else if (msg.type === 'assistant') {
+      const content = msg.content || [];
+      let bubbleContent = '';
+      const toolChips = [];
+
+      for (const part of content) {
+        if (part.type === 'text') {
+          bubbleContent += `<p>${part.text}</p>`;
+        } else if (part.type === 'tool-call' || part.type === 'tool_use') {
+          const toolName = part.tool || part.name || 'tool';
+          toolChips.push(`<button type="button" class="cp-tool-chip"><span>🔧</span><span>${toolName}</span></button>`);
+        }
+      }
+
+      if (toolChips.length > 0) {
+        bubbleContent += `<div class="cp-tool-chips">${toolChips.join('')}</div>`;
+      }
+
+      const time = msg.time?.created ? new Date(msg.time.created).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      html += `
+        <article class="cp-message is-agent">
+          <div class="cp-bubble">${bubbleContent || '<em>No response</em>'}</div>
+          <time class="cp-timestamp">${time}</time>
+        </article>`;
+    }
+  }
+
+  thread.innerHTML = html;
+  thread.scrollTop = thread.scrollHeight;
+}
+
+async function cpSendPrompt(text) {
+  if (!cp.selectedSessionId) return;
+
+  // Optimistically add user message
+  cp.messages.push({
+    type: 'user',
+    payload: { text },
+    time: { created: Date.now() },
+  });
+  cpRenderMessages();
+
+  // Show busy state
+  cpSetStatus('busy', 'Working…');
+  const interruptBtn = document.getElementById('cp-interrupt-btn');
+  if (interruptBtn) interruptBtn.classList.remove('hidden');
+
+  try {
+    const res = await fetch(`/api/sessions/${cp.selectedSessionId}/prompt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    // Response will come via polling
+  } catch (err) {
+    console.error('[CommandPost] Failed to send prompt:', err);
+    cpSetStatus('idle', 'Error sending');
+  }
+}
+
+async function cpInterrupt() {
+  if (!cp.selectedSessionId) return;
+  try {
+    await fetch(`/api/sessions/${cp.selectedSessionId}/interrupt`, { method: 'POST' });
+    cpSetStatus('idle', 'Idle');
+    const interruptBtn = document.getElementById('cp-interrupt-btn');
+    if (interruptBtn) interruptBtn.classList.add('hidden');
+  } catch (err) {
+    console.error('[CommandPost] Failed to interrupt:', err);
+  }
+}
+
+function cpSetStatus(state, label) {
+  const statusEl = document.getElementById('cp-connection-status');
+  if (!statusEl) return;
+  const dot = statusEl.querySelector('.cp-status-dot');
+  const text = statusEl.querySelector('.cp-status-label');
+  if (dot) {
+    dot.className = `cp-status-dot ${state === 'busy' ? 'is-busy' : 'is-idle'}`;
+    dot.textContent = state === 'busy' ? '●' : '○';
+  }
+  if (text) text.textContent = label;
+}
+
+async function cpLoadModels() {
+  try {
+    const res = await fetch('/api/models');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    cp.models = data.data || data || [];
+    cpRenderModels();
+  } catch (err) {
+    console.error('[CommandPost] Failed to load models:', err);
+  }
+}
+
+function cpRenderModels() {
+  const select = document.getElementById('cp-model-select');
+  if (!select) return;
+
+  let html = '<option value="">Select model…</option>';
+  for (const m of cp.models) {
+    const id = m.id || m.modelID || '';
+    const name = m.name || id.split('/').pop() || id;
+    html += `<option value="${id}">${name}</option>`;
+  }
+  select.innerHTML = html;
+}
+
+async function cpCreateSession() {
+  try {
+    const res = await fetch('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const newSession = data.data || data;
+    if (newSession?.id) {
+      await cpLoadSessions();
+      cpSelectSession(newSession.id);
+    }
+  } catch (err) {
+    console.error('[CommandPost] Failed to create session:', err);
+  }
+}
+
 function boot() {
   handleResize();
   initDust();
@@ -1633,6 +1940,7 @@ function boot() {
   updateStats();
   updateAmbienceButton();
   loadVault();
+  cpInit();
   setInterval(loadVault, 20000);
   const wrap = document.getElementById('room-wrap');
   if (typeof ResizeObserver !== 'undefined' && wrap) {

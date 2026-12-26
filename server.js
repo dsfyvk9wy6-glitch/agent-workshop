@@ -8,6 +8,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { execFile } = require('child_process');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -895,6 +896,127 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'POST' && url.pathname === '/tool') {
     handleToolPost(req, res);
+    return;
+  }
+
+  // ── OpenCode Session Proxy ──────────────────────────────────────────────
+  // Proxies requests to the OpenCode CLI API (opencode-cli api <method> <path>)
+  // The CLI handles authentication internally.
+
+  const OPENCODE_CLI = '/Applications/OpenCode.app/Contents/Resources/opencode-cli';
+
+  function callOpenCode(method, apiPath, body, callback) {
+    const args = ['api', method, apiPath];
+    if (body) {
+      args.push('-d', JSON.stringify(body));
+    }
+    execFile(OPENCODE_CLI, args, { timeout: 10000 }, (err, stdout, stderr) => {
+      if (err) {
+        callback(err, null);
+        return;
+      }
+      try {
+        const data = JSON.parse(stdout);
+        callback(null, data);
+      } catch (parseErr) {
+        callback(new Error(`JSON parse error: ${parseErr.message}`), null);
+      }
+    });
+  }
+
+  // GET /api/sessions — list all sessions
+  if (req.method === 'GET' && url.pathname === '/api/sessions') {
+    callOpenCode('GET', '/api/session', null, (err, data) => {
+      if (err) {
+        sendJson(res, 502, { error: 'OpenCode API unavailable', detail: err.message });
+      } else {
+        sendJson(res, 200, data);
+      }
+    });
+    return;
+  }
+
+  // GET /api/sessions/:id/messages — get session messages
+  const messagesMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/messages$/);
+  if (req.method === 'GET' && messagesMatch) {
+    const sessionId = messagesMatch[1];
+    callOpenCode('GET', `/api/session/${sessionId}/message`, null, (err, data) => {
+      if (err) {
+        sendJson(res, 502, { error: 'OpenCode API unavailable', detail: err.message });
+      } else {
+        sendJson(res, 200, data);
+      }
+    });
+    return;
+  }
+
+  // POST /api/sessions/:id/prompt — send a prompt
+  const promptMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/prompt$/);
+  if (req.method === 'POST' && promptMatch) {
+    const sessionId = promptMatch[1];
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(body);
+        callOpenCode('POST', `/api/session/${sessionId}/prompt`, parsed, (err, data) => {
+          if (err) {
+            sendJson(res, 502, { error: 'OpenCode API unavailable', detail: err.message });
+          } else {
+            sendJson(res, 200, data);
+          }
+        });
+      } catch (e) {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+      }
+    });
+    return;
+  }
+
+  // POST /api/sessions/:id/interrupt — interrupt a session
+  const interruptMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/interrupt$/);
+  if (req.method === 'POST' && interruptMatch) {
+    const sessionId = interruptMatch[1];
+    callOpenCode('POST', `/api/session/${sessionId}/interrupt`, null, (err, data) => {
+      if (err) {
+        sendJson(res, 502, { error: 'OpenCode API unavailable', detail: err.message });
+      } else {
+        sendJson(res, 200, data);
+      }
+    });
+    return;
+  }
+
+  // POST /api/sessions — create a new session
+  if (req.method === 'POST' && url.pathname === '/api/sessions') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      try {
+        const parsed = body ? JSON.parse(body) : {};
+        callOpenCode('POST', '/api/session', parsed, (err, data) => {
+          if (err) {
+            sendJson(res, 502, { error: 'OpenCode API unavailable', detail: err.message });
+          } else {
+            sendJson(res, 200, data);
+          }
+        });
+      } catch (e) {
+        sendJson(res, 400, { error: 'Invalid JSON body' });
+      }
+    });
+    return;
+  }
+
+  // GET /api/models — list available models
+  if (req.method === 'GET' && url.pathname === '/api/models') {
+    callOpenCode('GET', '/api/model', null, (err, data) => {
+      if (err) {
+        sendJson(res, 502, { error: 'OpenCode API unavailable', detail: err.message });
+      } else {
+        sendJson(res, 200, data);
+      }
+    });
     return;
   }
 
