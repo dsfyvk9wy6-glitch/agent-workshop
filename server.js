@@ -6,6 +6,7 @@
 // - Keeps a small rolling log in memory + data/activity.jsonl
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
@@ -1043,6 +1044,91 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
 });
 
+// ── OpenCode Event Stream Proxy ───────────────────────────────────────────
+// Uses opencode-cli to stream events (handles auth automatically)
+
+const OPENCODE_CLI = '/Applications/OpenCode.app/Contents/Resources/opencode-cli';
+let opencodeEventProcess = null;
+let opencodeReconnectTimer = null;
+
+function connectOpenCodeEvents() {
+  if (opencodeEventProcess) {
+    opencodeEventProcess.kill();
+  }
+
+  const { spawn } = require('child_process');
+  const proc = spawn(OPENCODE_CLI, ['api', 'GET', '/api/event'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  opencodeEventProcess = proc;
+  let buffer = '';
+
+  proc.stdout.on('data', (chunk) => {
+    buffer += chunk.toString();
+
+    // Parse SSE events (separated by double newlines)
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || ''; // Keep incomplete part
+
+    for (const part of parts) {
+      const lines = part.split('\n');
+      let eventType = '';
+      let eventData = '';
+
+      for (const line of lines) {
+        if (line.startsWith('event: ')) {
+          eventType = line.slice(7).trim();
+        } else if (line.startsWith('data: ')) {
+          eventData = line.slice(6);
+        }
+      }
+
+      if (eventData) {
+        try {
+          const parsed = JSON.parse(eventData);
+          console.log('[workshop] OpenCode event:', eventType || parsed.type);
+          // Forward to all WebSocket clients
+          broadcast({
+            type: 'opencode-event',
+            eventType: eventType || parsed.type,
+            data: parsed,
+          });
+        } catch (e) {
+          // Skip malformed events
+        }
+      }
+    }
+  });
+
+  proc.stderr.on('data', (chunk) => {
+    const msg = chunk.toString().trim();
+    if (msg && !msg.includes('heartbeat')) {
+      console.error('[workshop] OpenCode event stream error:', msg);
+    }
+  });
+
+  proc.on('close', (code) => {
+    console.log(`[workshop] OpenCode event stream closed (code ${code})`);
+    opencodeEventProcess = null;
+    scheduleOpenCodeReconnect();
+  });
+
+  proc.on('error', (err) => {
+    console.error('[workshop] OpenCode event stream process error:', err.message);
+    scheduleOpenCodeReconnect();
+  });
+}
+
+function scheduleOpenCodeReconnect() {
+  if (opencodeReconnectTimer) return;
+  opencodeReconnectTimer = setTimeout(() => {
+    opencodeReconnectTimer = null;
+    console.log('[workshop] Reconnecting to OpenCode event stream...');
+    connectOpenCodeEvents();
+  }, 5000);
+}
+
 server.on('error', (error) => {
   if (error.code === 'EADDRINUSE') {
     console.error(`[workshop] port ${PORT} is already in use. Stop the other server or run PORT=3001 npm start.`);
@@ -1055,6 +1141,7 @@ server.on('error', (error) => {
 loadRecentEvents();
 loadAchievements();
 startWeatherPolling();
+connectOpenCodeEvents();
 
 server.listen(PORT, HOST, () => {
   console.log('');

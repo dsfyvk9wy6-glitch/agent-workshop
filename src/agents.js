@@ -273,6 +273,18 @@ function drawAgent(c, a, L, ts) {
   const walking = a.state === 'walk' || a.state === 'stroll';
   const dozing = a.state === 'doze';
 
+  // --- Command Post highlight glow ---
+  if (a.highlighted) {
+    const pulse = 0.6 + 0.4 * Math.sin(ts / 300);
+    c.save();
+    c.globalAlpha = pulse * 0.35;
+    c.fillStyle = '#f2c14e';
+    c.beginPath();
+    c.arc(a.x, a.y - 20 * s, 28 * s, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+
   let bob = 0;
   if (walking) bob = -Math.abs(Math.sin(a.walkPhase)) * 3.2 * s;
   else if (working) bob = Math.sin(ts / 200 + a.phase) * 1.2 * s;

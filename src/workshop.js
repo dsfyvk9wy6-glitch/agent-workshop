@@ -855,6 +855,8 @@ function connect() {
       updateWeatherDisplay(msg.weather);
     } else if (msg.type === 'hall-decay') {
       onHallDecay(msg);
+    } else if (msg.type === 'opencode-event') {
+      onOpenCodeEvent(msg);
     }
   });
   socket.addEventListener('close', () => {
@@ -1769,12 +1771,51 @@ async function cpSelectSession(sessionId) {
   if (emptyState) emptyState.classList.add('hidden');
   if (thread) thread.classList.remove('hidden');
 
+  // Highlight the corresponding agent on canvas
+  cpHighlightAgent(sessionId);
+
   // Load messages
   await cpLoadMessages(sessionId);
 
   // Start polling for updates
   if (cp.polling) clearInterval(cp.polling);
   cp.polling = setInterval(() => cpLoadMessages(sessionId, true), 3000);
+}
+
+function cpHighlightAgent(sessionId) {
+  // Clear all highlights first
+  for (const a of agents.values()) {
+    a.highlighted = false;
+  }
+  // Highlight the selected session's agent
+  const agent = agents.get(sessionId);
+  if (agent) {
+    agent.highlighted = true;
+  }
+}
+
+function onOpenCodeEvent(msg) {
+  // Handle OpenCode session events
+  const { eventType, data } = msg;
+
+  // Session started/stopped — refresh session list
+  if (eventType === 'session.idle' || eventType === 'session.busy' || eventType === 'session.updated') {
+    const sessionId = data?.sessionID || data?.id;
+    if (sessionId && sessionId === cp.selectedSessionId) {
+      // Refresh messages for the selected session
+      cpLoadMessages(sessionId, true);
+    }
+    // Refresh session list to update busy/idle status
+    cpLoadSessions();
+  }
+
+  // Message added — if it's for the selected session, refresh
+  if (eventType === 'message.updated' || eventType === 'message.completed') {
+    const sessionId = data?.sessionID;
+    if (sessionId && sessionId === cp.selectedSessionId) {
+      cpLoadMessages(sessionId, true);
+    }
+  }
 }
 
 async function cpLoadMessages(sessionId, silent = false) {
